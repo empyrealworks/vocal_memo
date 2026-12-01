@@ -3,7 +3,7 @@ import 'package:vocal_memo/models/recording.dart';
 import 'package:vocal_memo/services/audio_service.dart';
 import 'package:vocal_memo/services/storage_service.dart';
 import 'package:vocal_memo/services/cloud_sync_service.dart';
-import 'package:vocal_memo/services/firebase_storage_service.dart';
+import 'package:vocal_memo/services/cloud_backup_service.dart';
 import 'package:vocal_memo/services/connectivity_service.dart';
 import 'package:vocal_memo/services/sync_queue_service.dart';
 import 'package:vocal_memo/services/auth_service.dart';
@@ -53,6 +53,6 @@ class FakeSyncQueueService extends SyncQueueService {
   List<PendingSyncJob> peekAll() => [];
 }
 
-class FakeFirebaseStorageService extends FirebaseStorageService {
-  FakeFirebaseStorageService() : super(FakeAuthService(), FakeConnectivityService());
+class FakeCloudBackupService extends CloudBackupService {
+  FakeCloudBackupService() : super(FakeAuthService(), FakeConnectivityService());
 }

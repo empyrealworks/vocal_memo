@@ -21,6 +21,7 @@ import 'expandable_recording_card/transcript_preview_box.dart';
 import 'expandable_recording_card/transport_controls.dart';
 import 'expandable_recording_card/waveform_player_area.dart';
 import 'feature_gate_dialog.dart';
+import '../services/error_reporter.dart';
 
 class ExpandableRecordingCard extends ConsumerStatefulWidget {
   final Recording recording;
@@ -288,12 +289,13 @@ class _ExpandableRecordingCardState
           );
         }
       }
-    } catch (e) {
+    } catch (e, st) {
+      final message = await ErrorReporter.capture(e, st, reason: 'Backup');
       if (mounted) {
-        setState(() => _backupError = e.toString());
+        setState(() => _backupError = message);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Backup error: $e'),
+            content: Text(message),
             backgroundColor: Colors.red,
           ),
         );
@@ -345,13 +347,10 @@ class _ExpandableRecordingCardState
           );
         }
       }
-    } catch (e) {
+    } catch (e, st) {
+      final message = await ErrorReporter.capture(e, st, reason: 'Download');
       if (mounted) {
-        final message =
-            e.toString().contains('offline') || e.toString().contains('Offline')
-            ? 'You\'re offline. Connect to download.'
-            : 'Download error: $e';
-        setState(() => _downloadError = e.toString());
+        setState(() => _downloadError = message);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(message), backgroundColor: Colors.red),
         );
@@ -402,7 +401,7 @@ class _ExpandableRecordingCardState
         message: 'Free users can only transcribe recordings up to 1 minute.',
         benefits: [
           'Unlimited transcription length',
-          'Better AI model (Gemini 2.5)',
+          'Longer, more accurate transcriptions',
           'Cloud backup & sync',
           'Audio trimming tools',
         ],
@@ -416,7 +415,7 @@ class _ExpandableRecordingCardState
         title: 'Transcription Requires Account',
         message: 'Sign up for free to transcribe recordings with AI.',
         benefits: [
-          'AI transcription with Gemini',
+          'AI transcription',
           'Cloud backup & sync',
           'Audio trimming tools',
           'Cross-device access',
@@ -498,12 +497,13 @@ class _ExpandableRecordingCardState
           ),
         );
       }
-    } catch (e) {
+    } catch (e, st) {
+      final message = await ErrorReporter.capture(e, st, reason: 'Transcription');
       if (mounted) {
         ScaffoldMessenger.of(context).hideCurrentSnackBar();
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Transcription failed: ${e.toString()}'),
+            content: Text(message),
             backgroundColor: Colors.red,
           ),
         );

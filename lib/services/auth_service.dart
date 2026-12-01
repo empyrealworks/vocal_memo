@@ -5,9 +5,9 @@ import 'package:flutter/foundation.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 
 enum UserTier {
-  unregistered, // No account — basic model
-  registered,   // Free account — better model
-  subscribed,   // Paid account — best model
+  unregistered, // No account — local only, no transcription
+  registered,   // Free account — transcription and cloud sync
+  subscribed,   // Paid account
 }
 
 class AuthService {
@@ -23,14 +23,6 @@ class AuthService {
     if (!isAuthenticated) return UserTier.unregistered;
     // TODO: implement subscription check via custom claims
     return UserTier.registered;
-  }
-
-  String get geminiModel {
-    switch (userTier) {
-      case UserTier.unregistered: return 'gemini-2.0-flash-lite';
-      case UserTier.registered:   return 'gemini-2.5-flash-lite';
-      case UserTier.subscribed:   return 'gemini-3.1-flash-lite';
-    }
   }
 
   bool get canTranscribe => isAuthenticated;

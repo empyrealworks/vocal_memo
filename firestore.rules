@@ -10,9 +10,15 @@ service cloud.firestore {
       allow read, write: if request.auth.uid == userId;
     }
 
-    // Deletion Requests
-    match /deletion_requests/{userId}/{document} {
-      allow read, write: if request.auth.uid == userId;
+    // Deletion requests: the app writes deletion_requests/{uid} itself (the
+    // old rule only matched documents *under* that path, so every request
+    // was rejected). Users can create/read their own; only the server
+    // (empyreal-api's daily job) updates or removes them.
+    match /deletion_requests/{userId} {
+      allow read: if request.auth.uid == userId;
+      allow create, update: if request.auth.uid == userId
+        && request.resource.data.uid == userId
+        && request.resource.data.status == 'pending';
     }
   }
 }

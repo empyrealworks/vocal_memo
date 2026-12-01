@@ -54,3 +54,6 @@ android/key.properties
 # environment
 .env
 lib/env/env.g.dart
+
+# Firebase deploy cache (changes on every deploy)
+.firebase/

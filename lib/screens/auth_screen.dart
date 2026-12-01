@@ -629,7 +629,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
           _buildBenefit(
               Icons.cloud_upload, 'Cloud Backup', 'Never lose your recordings'),
           _buildBenefit(Icons.auto_awesome, 'Better AI Model',
-              'Gemini 2.5 Flash for accurate transcriptions'),
+              'Accurate AI transcriptions'),
           _buildBenefit(
               Icons.content_cut, 'Audio Trimming', 'Edit and trim recordings'),
           _buildBenefit(Icons.sync, 'Cross-Device Sync',

@@ -10,6 +10,7 @@ import '../models/recording_settings.dart';
 import '../theme/app_theme.dart';
 import '../providers/auth_provider.dart';
 import 'auth_screen.dart';
+import '../services/error_reporter.dart';
 
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
@@ -684,16 +685,15 @@ class SettingsScreen extends ConsumerWidget {
                                         Navigator.pop(sheetContext);
                                         _showDeletionConfirmation(context);
                                       }
-                                    } catch (e) {
+                                    } catch (e, st) {
                                       setSheetState(() => submitting = false);
+                                      final message = await ErrorReporter.capture(e, st, reason: 'Account deletion request');
                                       if (context.mounted) {
                                         ScaffoldMessenger.of(
                                           context,
                                         ).showSnackBar(
                                           SnackBar(
-                                            content: Text(
-                                              'Failed to submit: $e',
-                                            ),
+                                            content: Text(message),
                                             backgroundColor: Colors.red,
                                           ),
                                         );

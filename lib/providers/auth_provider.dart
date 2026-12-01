@@ -6,7 +6,7 @@ import 'package:vocal_memo/providers/recording_provider.dart';
 import 'package:vocal_memo/providers/settings_provider.dart';
 import '../services/auth_service.dart';
 import '../services/cloud_sync_service.dart';
-import '../services/firebase_storage_service.dart';
+import '../services/cloud_backup_service.dart';
 import '../services/rate_limit_service.dart';
 
 // ─── Core auth ─────────────────────────────────────────────────────────────────
@@ -24,10 +24,10 @@ final cloudSyncServiceProvider = Provider<CloudSyncService>((ref) {
   return CloudSyncService(authService);
 });
 
-final firebaseStorageServiceProvider = Provider<FirebaseStorageService>((ref) {
+final firebaseStorageServiceProvider = Provider<CloudBackupService>((ref) {
   final authService = ref.watch(authServiceProvider);
   final connService = ref.watch(connectivityServiceProvider);
-  return FirebaseStorageService(authService, connService);
+  return CloudBackupService(authService, connService);
 });
 
 final rateLimitServiceProvider = Provider<RateLimitService>((ref) {
@@ -40,11 +40,6 @@ final rateLimitServiceProvider = Provider<RateLimitService>((ref) {
 final userTierProvider = Provider<UserTier>((ref) {
   ref.watch(authStateProvider);
   return ref.watch(authServiceProvider).userTier;
-});
-
-final geminiModelProvider = Provider<String>((ref) {
-  ref.watch(authStateProvider);
-  return ref.watch(authServiceProvider).geminiModel;
 });
 
 final canTranscribeProvider = Provider<bool>((ref) {

@@ -9,7 +9,7 @@ import '../models/recording_settings.dart';
 import '../services/audio_service.dart';
 import '../services/cloud_sync_service.dart';
 import '../services/connectivity_service.dart';
-import '../services/firebase_storage_service.dart';
+import '../services/cloud_backup_service.dart';
 import '../services/storage_service.dart';
 import '../services/sync_queue_service.dart';
 import 'auth_provider.dart';
@@ -28,7 +28,7 @@ class RecordingNotifier extends StateNotifier<List<Recording>> {
   final AudioService _audioService;
   final StorageService _storageService;
   final CloudSyncService _cloudSyncService;
-  final FirebaseStorageService _firebaseStorageService;
+  final CloudBackupService _firebaseStorageService;
 
   /// Null means the user is not signed in — Hive-only mode.
   final String? _userId;
@@ -42,7 +42,7 @@ class RecordingNotifier extends StateNotifier<List<Recording>> {
     required AudioService audioService,
     required StorageService storageService,
     required CloudSyncService cloudSyncService,
-    required FirebaseStorageService firebaseStorageService,
+    required CloudBackupService firebaseStorageService,
     required String? userId,
     required ConnectivityService connectivity,
     required SyncQueueService syncQueue,

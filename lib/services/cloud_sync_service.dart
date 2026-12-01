@@ -5,7 +5,7 @@ import 'package:flutter/foundation.dart';
 import '../models/recording.dart';
 import '../models/recording_settings.dart';
 import 'auth_service.dart';
-import 'firebase_storage_service.dart';
+import 'cloud_backup_service.dart';
 import 'storage_service.dart';
 
 class CloudSyncService {
@@ -165,7 +165,7 @@ class CloudSyncService {
   /// audio files are *not* downloaded here — the user downloads them
   /// manually from the recording card instead.
   Future<List<Recording>> restoreFromCloud({
-    required FirebaseStorageService storageService,
+    required CloudBackupService storageService,
     required StorageService localStorageService,
     bool autoDownloadAudio = false,
     void Function(int current, int total)? onProgress,
@@ -192,7 +192,7 @@ class CloudSyncService {
       onProgress?.call(index, cloudRecordings.length);
 
       try {
-        final resolvedPath = await FirebaseStorageService.resolveLocalPath(
+        final resolvedPath = await CloudBackupService.resolveLocalPath(
           cloudRecording.filePath,
           cloudRecording.fileName,
         );

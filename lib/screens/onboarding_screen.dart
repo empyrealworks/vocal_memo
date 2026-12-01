@@ -34,7 +34,7 @@ const _pages = [
     fallbackIcon: Icons.text_fields_rounded,
     title: 'AI Transcription',
     subtitle:
-    'Turn speech into searchable text in seconds, powered by Gemini AI.',
+    'Turn speech into searchable text in seconds, powered by AI.',
     accentColor: AppTheme.orange,
   ),
   _OnboardingPage(
