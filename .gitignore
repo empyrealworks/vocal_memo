@@ -57,3 +57,6 @@ lib/env/env.g.dart
 
 # Firebase deploy cache (changes on every deploy)
 .firebase/
+
+# Kotlin compiler session files
+/android/.kotlin/
