@@ -590,6 +590,8 @@ class _ExpandableRecordingCardState
                 WaveformPlayerArea(
                   controller: _waveformController,
                   recording: widget.recording,
+                  positionMs: _currentPositionMs,
+                  onSeek: _seekTo,
                 )
               else
                 Container(

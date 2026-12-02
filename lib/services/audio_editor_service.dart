@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 import 'dart:io';
 import 'package:uuid/uuid.dart';
+import '../models/audio_effects.dart';
 import '../models/trim_segment.dart';
 
 class AudioEditorService {
@@ -133,6 +134,55 @@ class AudioEditorService {
       }
       return null;
     }
+  }
+
+  /// ffmpeg arguments for [applyEffects].
+  static String effectsCommand({
+    required String inputPath,
+    required String outputPath,
+    required AudioEffects effects,
+    Duration? start,
+    Duration? length,
+  }) {
+    final isAac = outputPath.endsWith('.m4a') || outputPath.endsWith('.aac');
+    return [
+      '-y',
+      if (start != null) '-ss ${start.inMilliseconds / 1000}',
+      if (length != null) '-t ${length.inMilliseconds / 1000}',
+      '-i "$inputPath" -vn',
+      if (effects.isActive) '-af "${effects.filterChain}"',
+      if (isAac) '-c:a aac -b:a 192k',
+      '"$outputPath"',
+    ].join(' ');
+  }
+
+  /// Renders [effects] to a new file in the same format and returns its path.
+  /// With [length] it renders a temporary preview clip. Throws on failure.
+  Future<String> applyEffects({
+    required String inputPath,
+    required AudioEffects effects,
+    Duration? start,
+    Duration? length,
+  }) async {
+    final dir = length != null
+        ? (await getTemporaryDirectory()).path
+        : '${(await getApplicationDocumentsDirectory()).path}/recordings';
+    final output = '$dir/${const Uuid().v4()}.${inputPath.split('.').last}';
+
+    final session = await FFmpegKit.execute(effectsCommand(
+      inputPath: inputPath,
+      outputPath: output,
+      effects: effects,
+      start: start,
+      length: length,
+    ));
+    if (!ReturnCode.isSuccess(await session.getReturnCode())) {
+      if (kDebugMode) print('Effects failed: ${await session.getOutput()}');
+      final partial = File(output);
+      if (await partial.exists()) await partial.delete();
+      throw StateError('ffmpeg effects failed');
+    }
+    return output;
   }
 
   /// The part of the recording between leading and trailing silence, or null

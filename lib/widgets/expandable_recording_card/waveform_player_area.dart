@@ -7,15 +7,20 @@ import 'package:audio_waveforms/audio_waveforms.dart';
 import '../../models/recording.dart';
 import '../../providers/settings_provider.dart';
 import '../../theme/app_theme.dart';
+import '../channel_waveform.dart';
 
 class WaveformPlayerArea extends ConsumerWidget {
   final PlayerController? controller;
   final Recording recording;
+  final int positionMs;
+  final ValueChanged<int> onSeek;
 
   const WaveformPlayerArea({
     super.key,
     required this.controller,
     required this.recording,
+    required this.positionMs,
+    required this.onSeek,
   });
 
   @override
@@ -28,6 +33,17 @@ class WaveformPlayerArea extends ConsumerWidget {
 
     if (controller == null) {
       return _waveformLoadingPlaceholder();
+    }
+
+    // The plugin only draws one combined waveform.
+    if (recording.isStereo) {
+      return ChannelWaveform(
+        path: recording.filePath,
+        channels: 2,
+        duration: recording.duration,
+        position: Duration(milliseconds: positionMs),
+        onSeek: (d) => onSeek(d.inMilliseconds),
+      );
     }
 
     return LayoutBuilder(

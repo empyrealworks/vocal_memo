@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../models/recording.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/connectivity_provider.dart';
+import '../../screens/audio_studio_screen.dart';
 import '../../screens/trim_screen.dart';
 import '../../theme/app_theme.dart';
 import '../feature_gate_dialog.dart';
@@ -71,6 +72,32 @@ class RecordingActionBar extends ConsumerWidget {
             );
           },
           tooltip: 'Trim',
+        ),
+
+        // ── Audio Studio Button ──
+        IconButton(
+          icon: const Icon(Icons.equalizer_rounded),
+          color: AppTheme.teal,
+          onPressed: !audioAvailableLocally
+              ? null
+              : () {
+                  if (!ref.read(canTrimProvider)) {
+                    FeatureGateDialog.show(
+                      context,
+                      title: 'Sign in required',
+                      message: 'Sign in is required to use Audio Studio.',
+                    );
+                    return;
+                  }
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (context) =>
+                          AudioStudioScreen(recording: recording),
+                    ),
+                  );
+                },
+          tooltip: 'Audio Studio',
         ),
 
         // ── Transcribe Button with Badge ──
