@@ -392,23 +392,6 @@ class _ExpandableRecordingCardState
 
   Future<void> _transcribeRecording() async {
     final canTranscribe = ref.read(canTranscribeProvider);
-    final isAuthenticated = ref.read(authStateProvider).value != null;
-
-    if (!isAuthenticated && widget.recording.duration.inSeconds > 60) {
-      await FeatureGateDialog.show(
-        context,
-        title: 'Transcription Limit',
-        message: 'Free users can only transcribe recordings up to 1 minute.',
-        benefits: [
-          'Unlimited transcription length',
-          'Longer, more accurate transcriptions',
-          'Cloud backup & sync',
-          'Audio trimming tools',
-        ],
-      );
-      return;
-    }
-
     if (!canTranscribe) {
       await FeatureGateDialog.show(
         context,
@@ -424,7 +407,30 @@ class _ExpandableRecordingCardState
       return;
     }
 
-    final usage = await ref.read(dailyUsageProvider.future);
+    final replace = widget.recording.transcript?.isNotEmpty == true;
+    if (replace) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Transcribe again?'),
+          content: const Text(
+              'This replaces the current transcript, including any edits you made.'),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Cancel')),
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('Replace')),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+    }
+
+    // Read fresh: the cached provider could still hold yesterday's count.
+    final usage = await ref.read(rateLimitServiceProvider).getTodayUsage();
+    if (!mounted) return;
     if (!(usage['canTranscribe'] as bool)) {
       final resetTime = ref.read(rateLimitServiceProvider).getTimeUntilReset();
       if (mounted) {
@@ -447,20 +453,6 @@ class _ExpandableRecordingCardState
 
     try {
       final rateLimitService = ref.read(rateLimitServiceProvider);
-      final incremented = await rateLimitService.incrementUsage();
-      if (!incremented) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Could not increment usage. Please try again.'),
-              backgroundColor: Colors.red,
-            ),
-          );
-        }
-        return;
-      }
-      ref.invalidate(dailyUsageProvider);
-
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
@@ -485,7 +477,14 @@ class _ExpandableRecordingCardState
 
       await ref
           .read(transcriptionNotifierProvider(widget.recording.id).notifier)
-          .transcribe(widget.recording);
+          .transcribe(widget.recording, replace: replace);
+
+      // Counted only once it worked, so failures don't use up the daily limit.
+      await rateLimitService.incrementUsage().timeout(
+            const Duration(seconds: 10),
+            onTimeout: () => false,
+          );
+      if (mounted) ref.invalidate(dailyUsageProvider);
 
       if (mounted) {
         ScaffoldMessenger.of(context).hideCurrentSnackBar();

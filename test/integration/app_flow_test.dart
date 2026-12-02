@@ -8,17 +8,12 @@ void main() {
   group('App Integration Flow Tests', () {
     test('User flow: Recording finishing triggers save and state update', () async {
       final fakeStorage = FakeStorageService();
-      final fakeAudio = FakeAudioService();
       
       // We need to override stopRecording to return a mock recording
       // Since we can't easily use Mockito/Mocktail, we use a simple stub.
       
       final container = ProviderContainer(
-        overrides: [
-          storageServiceProvider.overrideWithValue(fakeStorage),
-          // We can't override stopRecording on FakeAudioService easily without more boilerplate
-          // but we can test the notifier's reaction if we were to mock the service.
-        ],
+        overrides: fakeOverrides(fakeStorage),
       );
       addTearDown(container.dispose);
 

@@ -4,7 +4,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../services/encryption_service.dart';
 import '../services/transcription_service.dart';
 import '../models/recording.dart';
-import 'auth_provider.dart';
 import 'recording_provider.dart';
 import '../services/error_reporter.dart';
 
@@ -45,9 +44,9 @@ class TranscriptionNotifier extends StateNotifier<TranscriptionState> {
       : super(const TranscriptionState());
 
   /// Transcribe a recording
-  Future<String?> transcribe(Recording recording) async {
-    // Don't re-transcribe if already has transcript
-    if (recording.transcript != null && recording.transcript!.isNotEmpty) {
+  Future<String?> transcribe(Recording recording, {bool replace = false}) async {
+    // Don't re-transcribe unless asked to
+    if (!replace && recording.transcript != null && recording.transcript!.isNotEmpty) {
       return recording.transcript;
     }
 
@@ -55,7 +54,6 @@ class TranscriptionNotifier extends StateNotifier<TranscriptionState> {
       // Update state to show transcribing
       state = const TranscriptionState(isTranscribing: true);
 
-      final authService = _ref.read(authServiceProvider);
       if (kDebugMode) print('🎙️ Transcribing recording: ${recording.id}');
 
       final transcript = await _service.transcribeAudioFile(recording.filePath);
@@ -65,21 +63,12 @@ class TranscriptionNotifier extends StateNotifier<TranscriptionState> {
       final encryptedTranscript = encryptionService.encrypt(transcript);
       // Update the recording with transcript
       final recordingNotifier = _ref.read(recordingProvider.notifier);
-      final updatedRecording = recording.copyWith(
+      final updatedRecording = recordingNotifier.latest(recording).copyWith(
         transcript: encryptedTranscript,
         isTranscribing: false,
       );
 
       await recordingNotifier.updateRecording(updatedRecording);
-
-      // Sync to cloud if user is authenticated
-      if (authService.isAuthenticated) {
-        if (kDebugMode) {
-          print('☁️ Syncing transcript to cloud...');
-        }
-        final syncService = _ref.read(cloudSyncServiceProvider);
-        await syncService.syncRecordingToCloud(updatedRecording);
-      }
 
       // Update state
       state = const TranscriptionState(isTranscribing: false);
@@ -102,7 +91,7 @@ class TranscriptionNotifier extends StateNotifier<TranscriptionState> {
       // Mark recording as not transcribing
       final recordingNotifier = _ref.read(recordingProvider.notifier);
       await recordingNotifier.updateRecording(
-        recording.copyWith(isTranscribing: false),
+        recordingNotifier.latest(recording).copyWith(isTranscribing: false),
       );
 
       rethrow;

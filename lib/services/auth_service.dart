@@ -1,13 +1,23 @@
 // lib/services/auth_service.dart
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:flutter/foundation.dart';
 import 'package:google_sign_in/google_sign_in.dart';
+
+import 'connectivity_service.dart';
+import 'error_reporter.dart';
 
 enum UserTier {
   unregistered, // No account — local only, no transcription
   registered,   // Free account — transcription and cloud sync
   subscribed,   // Paid account
+}
+
+/// A sign-in problem; [message] is safe to show.
+class AuthException implements Exception {
+  final String message;
+  const AuthException(this.message);
+  @override
+  String toString() => message;
 }
 
 class AuthService {
@@ -39,7 +49,7 @@ class AuthService {
       await credential.user?.sendEmailVerification();
       return credential;
     } on FirebaseAuthException catch (e) {
-      throw Exception(_handleAuthException(e));
+      throw AuthException(_handleAuthException(e));
     }
   }
 
@@ -52,7 +62,7 @@ class AuthService {
         password: password,
       );
     } on FirebaseAuthException catch (e) {
-      throw Exception(_handleAuthException(e));
+      throw AuthException(_handleAuthException(e));
     }
   }
 
@@ -68,20 +78,20 @@ class AuthService {
       );
       return await _auth.signInWithCredential(credential);
     } on FirebaseAuthException catch (e) {
-      throw Exception(_handleAuthException(e));
-    } catch (e) {
+      throw AuthException(_handleAuthException(e));
+    } catch (e, st) {
       // Catch PlatformException for network errors and other native failures
       final message = e.toString().toLowerCase();
       if (message.contains('network') || message.contains('socket')) {
-        throw Exception(
+        throw AuthException(
             'No internet connection. Please check your connection and try again.');
       }
       if (message.contains('cancelled') || message.contains('canceled')) {
         // User cancelled — rethrow null-equivalent so callers can no-op
         return null;
       }
-      debugPrint('Google sign-in error: $e');
-      throw Exception('Google sign-in failed. Please try again.');
+      await ErrorReporter.record(e, st, reason: 'Google sign-in');
+      throw const AuthException(ErrorReporter.generic);
     }
   }
 
@@ -92,7 +102,7 @@ class AuthService {
     try {
       await _auth.sendPasswordResetEmail(email: email.trim());
     } on FirebaseAuthException catch (e) {
-      throw Exception(_handleAuthException(e));
+      throw AuthException(_handleAuthException(e));
     }
   }
 
@@ -117,7 +127,7 @@ class AuthService {
   //    meaning it silently fails for users who haven't re-authenticated recently.
   //
   // Instead we write a deletion request to Firestore and sign the user out.
-  // You process it manually within 30 days (or automate with a Cloud Function).
+  // The empyreal-api Worker's daily job processes it within 30 days.
   // This approach:
   //   • Complies with Google Play's data deletion requirement
   //   • Gives a 30-day window to export data if needed
@@ -132,6 +142,11 @@ class AuthService {
     final user = _auth.currentUser;
     if (user == null) return;
 
+    // Offline, the write below would wait indefinitely.
+    if (!await ConnectivityService().checkNow()) {
+      throw const AuthException(ErrorReporter.offline);
+    }
+
     await _firestore
         .collection('deletion_requests')
         .doc(user.uid)
@@ -144,8 +159,8 @@ class AuthService {
       'scheduledDeletionAt': Timestamp.fromDate(
         DateTime.now().add(const Duration(days: 30)),
       ),
-      'status': 'pending', // update to 'completed' after manual processing
-    });
+      'status': 'pending', // set to 'completed' by the empyreal-api daily job
+    }).timeout(const Duration(seconds: 20));
 
     await signOut();
   }
@@ -190,9 +205,9 @@ class AuthService {
 
     // ── Fallback ────────────────────────────────────────────
       default:
-      // Avoid leaking raw Firebase messages — log them internally only.
-        debugPrint('Unhandled FirebaseAuthException [${e.code}]: ${e.message}');
-        return 'Something went wrong. Please try again.';
+      // Never show raw Firebase messages; report them instead.
+        ErrorReporter.record(e, e.stackTrace, reason: 'Auth: ${e.code}').ignore();
+        return ErrorReporter.generic;
     }
   }
 }

@@ -73,6 +73,7 @@ class SelectionBar extends ConsumerWidget {
       }
     }
 
+    if (!context.mounted) return;
     if (files.isNotEmpty) {
       await SharePlus.instance.share(ShareParams(
          files: files,

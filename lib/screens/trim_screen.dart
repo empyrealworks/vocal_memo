@@ -10,6 +10,7 @@ import '../models/trim_segment.dart';
 import '../providers/recording_provider.dart';
 import '../providers/playback_provider.dart';
 import '../services/audio_editor_service.dart';
+import '../services/error_reporter.dart';
 import '../widgets/trim_widgets/info_row.dart';
 import '../widgets/trim_widgets/segment_list_item.dart';
 import '../utils/time_formatter.dart';
@@ -168,33 +169,27 @@ class _TrimScreenState extends ConsumerState<TrimScreen> {
     setState(() => _isDetectingSilence = true);
 
     try {
-      final silenceData = await _editorService.detectSilence(widget.recording.filePath);
+      final range = await _editorService.detectSpeechRange(
+          widget.recording.filePath, widget.recording.duration);
+      if (!mounted) return;
 
-      if (silenceData != null && silenceData['end'] != null) {
+      if (range != null) {
         setState(() {
-          final trimmedStart = silenceData['start'] ?? Duration.zero;
-          final trimmedEnd = silenceData['end'] ?? widget.recording.duration;
-
-          _keepSegments = [TrimSegment(start: trimmedStart, end: trimmedEnd)];
-          _startTime = trimmedStart;
-          _endTime = trimmedEnd;
+          _keepSegments = [range];
+          _startTime = range.start;
+          _endTime = range.end;
           _saveToHistory();
         });
-
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Silence detected and trimmed'),
-              backgroundColor: AppTheme.teal,
-            ),
-          );
-        }
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Silence detected and trimmed'),
+            backgroundColor: AppTheme.teal,
+          ),
+        );
       } else {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Could not detect silence')),
-          );
-        }
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('No silence to trim at the start or end')),
+        );
       }
     } catch (e) {
       if (kDebugMode) {
@@ -218,14 +213,7 @@ class _TrimScreenState extends ConsumerState<TrimScreen> {
         keepSegments: _keepSegments,
       );
 
-      if (outputPath == null) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Failed to save trimmed recording')),
-          );
-        }
-        return;
-      }
+      if (outputPath == null) throw StateError('ffmpeg trim failed');
 
       final trimmedRecording = Recording(
         id: const Uuid().v4(),
@@ -234,9 +222,10 @@ class _TrimScreenState extends ConsumerState<TrimScreen> {
         filePath: outputPath,
         createdAt: DateTime.now(),
         duration: _getTotalKeptDuration(),
+        numChannels: widget.recording.numChannels,
       );
 
-      await ref.read(recordingProvider.notifier).updateRecording(trimmedRecording);
+      await ref.read(recordingProvider.notifier).addRecording(trimmedRecording);
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -247,13 +236,11 @@ class _TrimScreenState extends ConsumerState<TrimScreen> {
         );
         Navigator.pop(context);
       }
-    } catch (e) {
-      if (kDebugMode) {
-        print('Error saving trimmed audio: $e');
-      }
+    } catch (e, st) {
+      final message = await ErrorReporter.capture(e, st, reason: 'Trim');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Error saving trimmed recording')),
+          SnackBar(content: Text(message)),
         );
       }
     } finally {

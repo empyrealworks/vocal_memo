@@ -24,12 +24,19 @@ class TransferInterruptedException implements Exception {
   String toString() => message;
 }
 
+// Top-level so they can run in a background isolate.
+Uint8List _encrypt(Uint8List bytes) => EncryptionService().encryptBytes(bytes);
+Uint8List _decrypt(Uint8List bytes) => EncryptionService().decryptBytes(bytes);
+
 class CloudBackupService {
   final AuthService _authService;
   final ConnectivityService _connectivity;
   final EmpyrealApi _api = EmpyrealApi.instance;
 
   CloudBackupService(this._authService, this._connectivity);
+
+  /// The server refuses files of 95 MB and up.
+  static const maxBytes = 94 * 1024 * 1024;
 
   String? get _userId => _authService.currentUser?.uid;
 
@@ -66,7 +73,11 @@ class CloudBackupService {
 
     // Encrypted on the device; only ciphertext leaves it.
     final rawBytes = await originalFile.readAsBytes();
-    final encryptedBytes = EncryptionService().encryptBytes(rawBytes);
+    if (rawBytes.length > maxBytes) {
+      throw EmpyrealApiException('backup_too_large', '${rawBytes.length} bytes');
+    }
+    // Off the UI thread: encrypting a long recording takes seconds.
+    final encryptedBytes = await compute(_encrypt, rawBytes);
 
     try {
       debugPrint('☁️ Uploading encrypted audio for $recordingId…');
@@ -88,8 +99,8 @@ class CloudBackupService {
   ///
   /// Throws [OfflineException] when offline.
   /// Throws [TransferInterruptedException] on mid-transfer disconnection.
-  /// Returns the resolved local file path, or null on non-network failure
-  /// (including legacy Firebase Storage backups, which can't be reached).
+  /// Returns the local file path, or null for legacy Firebase Storage backups
+  /// (which can't be reached). Throws on any other failure.
   Future<String?> downloadRecording(
       String downloadUrl,
       String recordingId,
@@ -125,7 +136,7 @@ class CloudBackupService {
 
       debugPrint('📥 Downloading encrypted audio for $recordingId…');
       final encryptedBytes = await _api.download(downloadUrl);
-      final decryptedBytes = EncryptionService().decryptBytes(encryptedBytes);
+      final decryptedBytes = await compute(_decrypt, encryptedBytes);
       await finalFile.writeAsBytes(decryptedBytes);
       debugPrint('✅ Download & decrypt complete: $finalLocalPath');
       return finalLocalPath;
@@ -134,11 +145,7 @@ class CloudBackupService {
         throw const TransferInterruptedException(
             'Download interrupted. It will retry when you\'re back online.');
       }
-      debugPrint('❌ Download failed for $recordingId: $e');
-      return null;
-    } catch (e) {
-      debugPrint('❌ Unexpected download error: $e');
-      return null;
+      rethrow;
     }
   }
 

@@ -4,10 +4,11 @@ import 'dart:io';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_crashlytics/firebase_crashlytics.dart';
 import 'package:flutter/foundation.dart';
 
+import 'audio_service.dart';
+import 'auth_service.dart';
 import 'cloud_backup_service.dart';
 import 'empyreal_api.dart';
 import 'transcription_service.dart';
@@ -50,6 +51,9 @@ class ErrorReporter {
 
   /// The message to show for [error], reporting it once if it is our fault.
   static Future<String> capture(Object error, StackTrace? stack, {String? reason}) async {
+    if (error is RecordingException && error.report) {
+      await record(error, stack, reason: reason);
+    }
     final known = _userFacing(error);
     if (known != null) return known;
 
@@ -65,6 +69,8 @@ class ErrorReporter {
 
   /// Messages for problems the user can do something about.
   static String? _userFacing(Object e) {
+    if (e is RecordingException) return e.message;
+    if (e is AuthException) return e.message;
     if (e is OfflineException) return e.message;
     if (e is TransferInterruptedException) return e.message;
     if (e is NoSpeechException) return "We couldn't hear any speech in this recording.";
@@ -72,6 +78,8 @@ class ErrorReporter {
       switch (e.code) {
         case 'too_large':
           return 'This recording is too long to transcribe. Try one under about 25 minutes.';
+        case 'backup_too_large':
+          return 'This recording is too large to back up (the limit is 94 MB). You can still share or export it.';
         case 'rate_limited':
           return "You're going a bit fast. Please wait a minute and try again.";
       }

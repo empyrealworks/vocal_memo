@@ -2,7 +2,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
@@ -80,7 +79,7 @@ class EmpyrealApi {
               headers: {'Authorization': 'Bearer ${await _token()}', 'Content-Type': mimeType},
               body: bytes,
             )
-            .timeout(const Duration(seconds: 120));
+            .timeout(const Duration(minutes: 5)); // up to 25 MB on a slow connection
         if (res.statusCode != 200) _fail(res.statusCode, res.body);
         return ((jsonDecode(res.body) as Map<String, dynamic>)['text'] as String? ?? '').trim();
       });
@@ -104,6 +103,7 @@ class EmpyrealApi {
           ..contentLength = bytes.length;
 
         final responseFuture = request.send().timeout(const Duration(minutes: 10));
+        responseFuture.ignore(); // may fail while we're still sending; awaited below
         const chunk = 64 * 1024;
         for (var sent = 0; sent < bytes.length; sent += chunk) {
           final end = (sent + chunk < bytes.length) ? sent + chunk : bytes.length;
@@ -129,7 +129,7 @@ class EmpyrealApi {
         final res = await http.delete(
           Uri.parse('$_base/storage').replace(queryParameters: {'path': path}),
           headers: {'Authorization': 'Bearer ${await _token()}'},
-        );
+        ).timeout(const Duration(seconds: 30));
         if (res.statusCode != 204 && res.statusCode != 200) _fail(res.statusCode, res.body);
       });
 

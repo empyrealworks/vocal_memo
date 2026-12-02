@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:vocal_memo/models/recording.dart';
 import 'package:vocal_memo/widgets/expandable_recording_card.dart';
+import '../test_utils.dart';
 
 void main() {
   final testRecording = Recording(
@@ -17,6 +18,7 @@ void main() {
   testWidgets('ExpandableRecordingCard shows title and duration', (WidgetTester tester) async {
     await tester.pumpWidget(
       ProviderScope(
+        overrides: fakeOverrides(FakeStorageService()),
         child: MaterialApp(
           home: Scaffold(
             body: ExpandableRecordingCard(recording: testRecording),
@@ -32,6 +34,7 @@ void main() {
   testWidgets('ExpandableRecordingCard expands on tap', (WidgetTester tester) async {
     await tester.pumpWidget(
       ProviderScope(
+        overrides: fakeOverrides(FakeStorageService()),
         child: MaterialApp(
           home: Scaffold(
             body: ListView(

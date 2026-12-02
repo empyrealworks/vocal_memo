@@ -75,20 +75,32 @@ class _VocalMemoState extends ConsumerState<VocalMemo> {
 
   // ─── Auth-triggered sync ──────────────────────────────────────
 
-  Future<void> _syncDataToCloud() async {
+  Future<void> _onSignedIn(String uid, {required bool justSignedIn}) async {
     try {
-      final recordings = ref.read(recordingProvider);
-      final settings   = ref.read(settingsProvider);
-      final syncService = ref.read(cloudSyncServiceProvider);
+      final lastUid = StorageService.getLastUserId();
+      await StorageService.setLastUserId(uid);
 
-      await syncService.syncAllToCloud(
-        recordings: recordings,
-        settings: settings,
-      );
+      if (justSignedIn) {
+        final sync = ref.read(cloudSyncServiceProvider);
+        sync.syncSettingsToCloud(ref.read(settingsProvider)).ignore();
 
-      if (kDebugMode) print('✅ Data synced to cloud');
-    } catch (e) {
-      if (kDebugMode) print('❌ Error syncing data: $e');
+        // Local recordings stay on the device after sign-out, so only upload
+        // them if they belong to this account or were made without one
+        // (transcripts and backups need an account).
+        final local = await ref.read(storageServiceProvider).getAllRecordings();
+        if (lastUid == uid) {
+          await sync.uploadMissing(local);
+        } else if (lastUid == null) {
+          await sync.uploadMissing(local
+              .where((r) => r.transcript == null && r.backupUrl == null)
+              .toList());
+        }
+      }
+      if (!mounted) return;
+      // Backups interrupted last time.
+      await ref.read(recordingProvider.notifier).drainSyncQueue();
+    } catch (e, st) {
+      ErrorReporter.record(e, st, reason: 'Sync after sign-in').ignore();
     }
   }
 
@@ -123,11 +135,17 @@ class _VocalMemoState extends ConsumerState<VocalMemo> {
   Widget build(BuildContext context) {
     ref.listen(authStateProvider, (previous, next) {
       next.whenData((user) {
-        if (user != null && previous?.value == null) {
-          _syncDataToCloud();
+        if (user != null && previous?.value?.uid != user.uid) {
+          // previous has no value at app start, when already signed in.
+          _onSignedIn(user.uid, justSignedIn: previous?.hasValue ?? false);
+        } else if (user == null && previous?.value != null) {
+          // Pending uploads belong to the account that just signed out.
+          ref.read(syncQueueServiceProvider).clear();
         }
       });
     });
+    // Downloads missing audio when "Auto-Download Audio" is on.
+    ref.watch(cloudRestoreProvider);
 
     final settings = ref.watch(settingsProvider);
 

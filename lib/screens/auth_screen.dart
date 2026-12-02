@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../providers/connectivity_provider.dart';
 import '../providers/recording_provider.dart';
 import '../services/connectivity_service.dart';
+import '../services/error_reporter.dart';
 import '../theme/app_theme.dart';
 import '../providers/auth_provider.dart';
 
@@ -36,13 +37,9 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
 
   // ── Helpers ───────────────────────────────────────────────────────────────
 
-  /// Strips the "Exception: " prefix that Dart adds when rethrowing via
-  /// `throw Exception(message)`, so the user only sees the clean message.
-  String _cleanError(Object e) {
-    final raw = e.toString();
-    if (raw.startsWith('Exception: ')) return raw.substring(11);
-    return raw;
-  }
+  /// The message to show for [e]; anything unexpected is reported.
+  Future<String> _cleanError(Object e, StackTrace st) =>
+      ErrorReporter.capture(e, st, reason: 'Sign-in');
 
   void _showError(String message) {
     if (!mounted) return;
@@ -105,8 +102,8 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
 
         if (mounted) Navigator.pop(context);
       }
-    } catch (e) {
-      _showError(_cleanError(e));
+    } catch (e, st) {
+      _showError(await _cleanError(e, st));
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
@@ -136,8 +133,8 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
         _showSuccess('Signed in successfully!');
         Navigator.pop(context);
       }
-    } catch (e) {
-      _showError(_cleanError(e));
+    } catch (e, st) {
+      _showError(await _cleanError(e, st));
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
@@ -319,16 +316,15 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                                     sending = false;
                                     sent = true;
                                   });
-                                } catch (e) {
+                                } catch (e, st) {
                                   setDialogState(
                                           () => sending = false);
+                                  final message = await _cleanError(e, st);
                                   if (context.mounted) {
                                     ScaffoldMessenger.of(context)
                                         .showSnackBar(
                                       SnackBar(
-                                        content: Text(
-                                            e.toString().replaceFirst(
-                                                'Exception: ', '')),
+                                        content: Text(message),
                                         backgroundColor: Colors.red,
                                       ),
                                     );

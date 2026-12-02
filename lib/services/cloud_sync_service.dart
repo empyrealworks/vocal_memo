@@ -55,7 +55,10 @@ class CloudSyncService {
   Future<void> syncRecordingToCloud(Recording recording) async {
     if (_userId == null) return;
     try {
-      await _recordingsRef!.doc(recording.id).set(recording.toCloudJson());
+      // Not awaited: offline, this future only completes after reconnecting.
+      // Firestore keeps the write and sends it then.
+      _recordingsRef!.doc(recording.id).set(recording.toCloudJson()).catchError(
+          (Object e) => debugPrint('Error syncing recording: $e'));
     } catch (e) {
       debugPrint('Error syncing recording: $e');
     }
@@ -64,7 +67,8 @@ class CloudSyncService {
   Future<void> deleteRecordingFromCloud(String recordingId) async {
     if (_userId == null) return;
     try {
-      await _recordingsRef!.doc(recordingId).delete();
+      _recordingsRef!.doc(recordingId).delete().catchError(
+          (Object e) => debugPrint('Error deleting recording: $e'));
     } catch (e) {
       debugPrint('Error deleting recording: $e');
     }
@@ -131,22 +135,26 @@ class CloudSyncService {
   // BULK SYNC  (initial upload after login)
   // ─────────────────────────────────────────────────────────────
 
-  Future<void> syncAllToCloud({
-    required List<Recording> recordings,
-    required RecordingSettings settings,
-  }) async {
-    if (_userId == null) return;
+  /// Uploads metadata for [recordings] the cloud doesn't have yet. Existing
+  /// documents are left alone, so stale local copies can't overwrite edits
+  /// made on another device.
+  Future<void> uploadMissing(List<Recording> recordings) async {
+    final ref = _recordingsRef;
+    if (ref == null || recordings.isEmpty) return;
     try {
-      await syncSettingsToCloud(settings);
-      final batch = _firestore.batch();
-      final ref = _recordingsRef!;
-      for (final recording in recordings) {
-        // [toCloudJson] already includes the (encrypted) transcript.
-        batch.set(ref.doc(recording.id), recording.toCloudJson());
+      final existing = await ref.get(const GetOptions(source: Source.server));
+      final ids = existing.docs.map((d) => d.id).toSet();
+      final missing = recordings.where((r) => !ids.contains(r.id)).toList();
+      // Firestore allows 500 writes per batch.
+      for (var i = 0; i < missing.length; i += 400) {
+        final batch = _firestore.batch();
+        for (final r in missing.skip(i).take(400)) {
+          batch.set(ref.doc(r.id), r.toCloudJson());
+        }
+        await batch.commit();
       }
-      await batch.commit();
     } catch (e) {
-      debugPrint('Error syncing all data: $e');
+      debugPrint('Error uploading local recordings: $e');
     }
   }
 
@@ -211,7 +219,12 @@ class CloudSyncService {
           debugPrint('⏭️ Skipping audio download for ${cloudRecording.id} (auto-download off)');
         }
 
-        final updatedRecording = cloudRecording.copyWith(filePath: resolvedPath);
+        // The cloud copy has no waveform; keep the local one if there is one.
+        final local = await localStorageService.getRecording(cloudRecording.id);
+        final updatedRecording = cloudRecording.copyWith(
+          filePath: resolvedPath,
+          waveformData: local?.waveformData,
+        );
         await localStorageService.saveRecording(updatedRecording);
         restored.add(updatedRecording);
 
@@ -219,8 +232,10 @@ class CloudSyncService {
             '✅ Restored ${cloudRecording.id} (audio: $audioAvailable)');
       } catch (e) {
         debugPrint('❌ Error restoring ${cloudRecording.id}: $e');
-        await localStorageService.saveRecording(cloudRecording);
-        restored.add(cloudRecording);
+        // Keep the local entry if there is one: it has the audio path.
+        final local = await localStorageService.getRecording(cloudRecording.id);
+        if (local == null) await localStorageService.saveRecording(cloudRecording);
+        restored.add(local ?? cloudRecording);
       }
     }
 
