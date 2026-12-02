@@ -14,6 +14,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:record/record.dart';
 import 'package:uuid/uuid.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
+import 'error_reporter.dart';
 import '../models/recording.dart';
 import '../models/recording_settings.dart';
 
@@ -42,7 +43,14 @@ class RecordingException implements Exception {
 class AudioService {
   // Replaced when it hangs: the plugin queues calls per instance, so after one
   // stuck stop() every later call on that instance would wait forever too.
-  AudioRecorder _audioRecorder = AudioRecorder();
+  AudioRecorder _audioRecorder;
+
+  final AudioRecorder Function() _createRecorder;
+
+  AudioService({AudioRecorder Function()? createRecorder})
+      : this._(createRecorder ?? AudioRecorder.new);
+
+  AudioService._(this._createRecorder) : _audioRecorder = _createRecorder();
 
   /// Longest we wait for the recorder to finish writing the file. The plugin's
   /// stop() never returns if the microphone has stopped delivering audio.
@@ -204,8 +212,8 @@ class AudioService {
         await recordingsDir.create(recursive: true);
       }
 
-      final fileName = '${const Uuid().v4()}.${settings.audioFormat}';
-      _currentRecordingPath = '${recordingsDir.path}/$fileName';
+      String newPath() =>
+          '${recordingsDir.path}/${const Uuid().v4()}.${settings.audioFormat}';
 
       _enableBeeps = settings.enableBeeps;
 
@@ -216,10 +224,6 @@ class AudioService {
         await _playBeep(true);
         if (kDebugMode) print('✅ Start beep done — opening microphone');
       }
-
-      _recordingStartTime = DateTime.now();
-      _accumulatedDuration = Duration.zero;
-      _isPaused = false;
 
       // Handle custom input device selection
       InputDevice? selectedDevice;
@@ -256,7 +260,7 @@ class AudioService {
         );
       }
 
-      await _audioRecorder.start(
+      await openMicrophone(
         RecordConfig(
           encoder: _getEncoderFromFormat(settings.audioFormat),
           sampleRate: RecordingSettings.nearestSampleRate(settings.sampleRate),
@@ -267,8 +271,11 @@ class AudioService {
           numChannels: _currentChannels,
           device: selectedDevice,
         ),
-        path: _currentRecordingPath!,
+        newPath,
       );
+
+      _accumulatedDuration = Duration.zero;
+      _isPaused = false;
 
       if (kDebugMode) print('🎙️ Recording started: $_currentRecordingPath');
     } catch (e) {
@@ -277,6 +284,71 @@ class AudioService {
       await WakelockPlus.disable();
       rethrow;
     }
+  }
+
+  /// Starts recording to [newPath], and tries once more with a different setup
+  /// if no audio arrives.
+  ///
+  /// On some phones another listener (e.g. "Hey Google") keeps the microphone
+  /// and our session gets nothing. Opening a second, differently configured
+  /// session while the first is still open makes Android hand it over.
+  @visibleForTesting
+  Future<void> openMicrophone(RecordConfig config, String Function() newPath) async {
+    _currentRecordingPath = newPath();
+    _recordingStartTime = DateTime.now();
+    await _audioRecorder.start(config, path: _currentRecordingPath!);
+
+    // Only Android reports "nothing read yet" reliably. A microphone the user
+    // picked is left alone.
+    if (defaultTargetPlatform != TargetPlatform.android || config.device != null) return;
+    if (await _audioArrives()) return;
+
+    final stuck = _audioRecorder;
+    final stuckPath = _currentRecordingPath!;
+    final retry = _createRecorder();
+    final path = newPath();
+    try {
+      final mics = (await retry.listInputDevices())
+          .where((d) => d.label.contains('built-in microphone'));
+      await retry.start(
+        RecordConfig(
+          encoder: config.encoder,
+          // Must differ, or Android reuses the input that isn't working.
+          sampleRate: config.sampleRate == 48000 ? 44100 : 48000,
+          bitRate: config.bitRate,
+          autoGain: config.autoGain,
+          noiseSuppress: config.noiseSuppress,
+          echoCancel: config.echoCancel,
+          numChannels: 1,
+          device: mics.isEmpty ? null : mics.first,
+        ),
+        path: path,
+      );
+    } catch (e, st) {
+      // Keep the first session; the screen warns that there is no sound.
+      ErrorReporter.record(e, st, reason: 'Microphone retry').ignore();
+      return;
+    }
+
+    _audioRecorder = retry;
+    _currentRecordingPath = path;
+    _recordingStartTime = DateTime.now();
+    _currentChannels = 1;
+    ErrorReporter.record(StateError('No audio from the microphone; retried'),
+            StackTrace.current, reason: 'Microphone retry').ignore();
+
+    // Not awaited: this may never finish. Its file has no audio.
+    stuck.stop().then((_) => File(stuckPath).delete()).ignore();
+  }
+
+  /// Whether any audio was read within 1.5 s. Exactly -160 means the plugin has
+  /// read nothing; silence reads as another value (or -infinity).
+  Future<bool> _audioArrives() async {
+    for (var i = 0; i < 15; i++) {
+      if ((await _audioRecorder.getAmplitude()).current != -160) return true;
+      await Future.delayed(const Duration(milliseconds: 100));
+    }
+    return false;
   }
 
   AudioEncoder _getEncoderFromFormat(String format) {
@@ -360,7 +432,7 @@ class AudioService {
     try {
       return await _audioRecorder.stop().timeout(limit);
     } on TimeoutException {
-      _audioRecorder = AudioRecorder();
+      _audioRecorder = _createRecorder();
       throw const RecordingException(
           "Your phone's microphone stopped responding, so this recording couldn't be saved. "
           'Close Vocal Memo completely and try again. If it keeps happening, restart your phone.',
