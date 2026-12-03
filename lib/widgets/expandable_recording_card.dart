@@ -614,15 +614,17 @@ class _ExpandableRecordingCardState
                           ).textTheme.displaySmall?.color,
                         ),
                         const SizedBox(width: 8),
-                        Text(
-                          widget.recording.isBackedUp
-                              ? 'Download audio to play'
-                              : 'Audio not uploaded yet',
-                          style: TextStyle(
-                            fontSize: 13,
-                            color: Theme.of(
-                              context,
-                            ).textTheme.displaySmall?.color,
+                        Flexible(
+                          child: Text(
+                            widget.recording.isBackedUp
+                                ? 'Download audio to play'
+                                : 'Audio not uploaded yet',
+                            style: TextStyle(
+                              fontSize: 13,
+                              color: Theme.of(
+                                context,
+                              ).textTheme.displaySmall?.color,
+                            ),
                           ),
                         ),
                       ],

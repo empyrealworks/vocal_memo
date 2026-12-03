@@ -47,6 +47,24 @@ class RecordingActionBar extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    // Six full-size buttons need 288 px; narrow phones get slimmer ones.
+    return LayoutBuilder(
+      builder: (context, box) => box.maxWidth >= 290
+          ? _buildButtons(context, ref)
+          : IconButtonTheme(
+              data: IconButtonThemeData(
+                style: IconButton.styleFrom(
+                  minimumSize: const Size(40, 48),
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+              ),
+              child: _buildButtons(context, ref),
+            ),
+    );
+  }
+
+  Widget _buildButtons(BuildContext context, WidgetRef ref) {
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceEvenly,
       children: [

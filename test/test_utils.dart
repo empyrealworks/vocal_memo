@@ -8,6 +8,7 @@ import 'package:vocal_memo/services/cloud_sync_service.dart';
 import 'package:vocal_memo/services/cloud_backup_service.dart';
 import 'package:vocal_memo/services/connectivity_service.dart';
 import 'package:vocal_memo/services/sync_queue_service.dart';
+import 'package:firebase_auth/firebase_auth.dart' show User;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:vocal_memo/providers/auth_provider.dart';
 import 'package:vocal_memo/providers/connectivity_provider.dart';
@@ -82,9 +83,17 @@ class FakeCloudBackupService implements CloudBackupService {
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
 
-/// Signed out, no Firebase, no plugins.
-List<Override> fakeOverrides(FakeStorageService storage, {FakeAudioService? audio}) => [
-      authStateProvider.overrideWith((ref) => Stream.value(null)),
+class FakeUser implements User {
+  @override
+  String get uid => 'test-user';
+  @override
+  dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
+}
+
+/// No Firebase, no plugins; signed out unless [user] is given.
+List<Override> fakeOverrides(FakeStorageService storage,
+        {FakeAudioService? audio, User? user}) => [
+      authStateProvider.overrideWith((ref) => Stream.value(user)),
       canTranscribeProvider.overrideWithValue(false),
       canTrimProvider.overrideWithValue(false),
       dailyUsageProvider.overrideWith((ref) async => {'remaining': 10, 'canTranscribe': true}),

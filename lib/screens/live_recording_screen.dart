@@ -10,6 +10,7 @@ import '../services/error_reporter.dart';
 import '../services/recording_notification_service.dart';
 import '../theme/app_theme.dart';
 import '../providers/recording_provider.dart';
+import '../widgets/level_meter.dart';
 
 class LiveRecordingScreen extends ConsumerStatefulWidget {
   const LiveRecordingScreen({super.key});
@@ -27,6 +28,7 @@ class _LiveRecordingScreenState extends ConsumerState<LiveRecordingScreen>
   bool _isStarting     = false;
   bool _isSaving       = false; // true while the file is being written
   int _silentTicks     = 0;     // consecutive 100 ms readings with no sound
+  int _clipTicks       = 0;     // readings left to show the "too loud" warning
   Duration _recordingTime = Duration.zero;
 
   StreamSubscription<Amplitude>? _amplitudeSub;
@@ -224,6 +226,11 @@ class _LiveRecordingScreenState extends ConsumerState<LiveRecordingScreen>
           setState(() {
             // -160 (or -infinity) means no sound at all is arriving.
             _silentTicks = amp.current > -160 ? 0 : _silentTicks + 1;
+            if (amp.current >= LevelMeter.clipDb) {
+              _clipTicks = 20; // 2 seconds, long enough to read
+            } else if (_clipTicks > 0) {
+              _clipTicks--;
+            }
             _amplitudes.add(amp.current);
             if (_amplitudes.length > _maxAmplitudes) _amplitudes.removeAt(0);
           });
@@ -403,6 +410,16 @@ class _LiveRecordingScreenState extends ConsumerState<LiveRecordingScreen>
                           ),
                         ),
                       ),
+                      if (_isRecording)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(24, 12, 24, 0),
+                          child: LevelMeter(
+                            db: _isPaused || _amplitudes.isEmpty
+                                ? -160
+                                : _amplitudes.last,
+                            clipping: !_isPaused && _clipTicks > 0,
+                          ),
+                        ),
                       const SizedBox(height: 24),
 
                       // ── Elapsed time ─────────────────────────────────
