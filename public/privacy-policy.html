@@ -16,7 +16,7 @@
   <link rel="manifest" href="images/site.webmanifest">
   <link rel="shortcut icon" href="images/favicon.ico">
 
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=Inter:wght@400;600;700&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
 
   <style>
     *,
@@ -148,7 +148,7 @@
       margin-bottom: 0;
     }
 
-    /* alert callout — red tint (Gemini / audio transmission) */
+    /* alert callout — red tint (audio transmission) */
     .callout-alert {
       background: rgba(239, 68, 68, 0.07);
       border-left: 4px solid #EF4444;
@@ -240,18 +240,40 @@
       color: rgba(255, 255, 255, 0.35);
       font-size: 0.85rem;
     }
+
+    /* Shared with terms.html: studio typography, top links and footer */
+    h1 { font-family: 'Fraunces', serif; font-weight: 600; }
+    h2 { font-family: 'Fraunces', serif; font-weight: 500; font-size: 1.4rem; }
+    .topbar { display: flex; flex-wrap: wrap; gap: 0.75rem 1.25rem; align-items: center; justify-content: space-between; margin-bottom: 2.5rem; }
+    .topbar .back-link { margin-bottom: 0; }
+    .toplinks { display: flex; gap: 1.25rem; font-size: 0.8rem; }
+    .toplinks a { color: rgba(255,255,255,0.45); text-decoration: none; }
+    .toplinks a:hover, .toplinks a[aria-current] { color: #FFFFFF; }
+    .legal-footer nav { display: flex; flex-wrap: wrap; gap: 0.5rem 1.5rem; margin-bottom: 1rem; }
+    .legal-footer nav a { color: rgba(255,255,255,0.6); text-decoration: none; }
+    .legal-footer nav a:hover { color: #FFFFFF; }
+    .legal-footer .copy { font-family: 'JetBrains Mono', monospace; font-size: 0.68rem; letter-spacing: 0.12em; text-transform: uppercase; color: rgba(255,255,255,0.35); }
+    .legal-footer .copy a { color: rgba(255,255,255,0.55); text-decoration: none; }
+    .legal-footer .copy a:hover { color: #FF7A1A; }
   </style>
 </head>
 
 <body>
   <div class="container">
 
-    <a href="index.html" class="back-link">← Back to Vocal Memo</a>
+    <div class="topbar">
+      <a href="index.html" class="back-link">← Back to Vocal Memo</a>
+      <nav class="toplinks" aria-label="Legal">
+        <a href="privacy-policy.html" aria-current="page">Privacy</a>
+        <a href="terms.html">Terms</a>
+        <a href="delete-my-data.html">Delete my data</a>
+      </nav>
+    </div>
 
     <h1>Privacy Policy</h1>
     <p class="meta">
-      Effective Date: March 2026 &nbsp;·&nbsp; Replaces: October 2025 &nbsp;·&nbsp;
-      Developed by <strong>Adeleke Olasope</strong> under <strong>Empyreal Works</strong>
+      Effective Date: December 2026 &nbsp;·&nbsp; Replaces: March 2026 &nbsp;·&nbsp;
+      Provided by <strong>Adeleke Olasope</strong>, trading as <strong>Empyreal Digital Works</strong>
     </p>
 
     <!-- Plain-language summary -->
@@ -260,16 +282,16 @@
         you choose to sign in.</p>
       <p>🎙️ &nbsp;<strong>When you sign in,</strong> audio you choose to back up is encrypted on-device before upload.
         Recording metadata is synced to your account.</p>
-      <p>🤖 &nbsp;<strong>AI transcription</strong> sends audio to Google's Gemini API — only when you tap the
+      <p>🤖 &nbsp;<strong>AI transcription</strong> sends audio to OpenAI, through our own server — only when you tap the
         Transcribe button.</p>
-      <p>🚫 &nbsp;<strong>No ads. No analytics. No third-party tracking SDKs.</strong></p>
+      <p>🚫 &nbsp;<strong>No ads. No analytics or tracking SDKs.</strong> Firebase Crashlytics is used only to diagnose crashes and errors.</p>
     </div>
 
     <!-- 1. Who we are -->
     <h2>1. Who We Are</h2>
     <p>
       Vocal Memo is developed and maintained by <strong>Adeleke Olasope</strong>, trading as
-      <strong>Empyreal Works</strong>. For privacy-related questions, contact us at
+      <strong>Empyreal Digital Works</strong>. For privacy-related questions, contact us at
       <a href="mailto:hello@empyrealworks.com">hello@empyrealworks.com</a>.
     </p>
 
@@ -291,7 +313,7 @@
     <h3>Signed-in mode (optional)</h3>
     <p>If you choose to create an account or sign in, the following features become available:</p>
     <ul>
-      <li>AI transcription of your recordings via Google's Gemini API.</li>
+      <li>AI transcription of your recordings via OpenAI.</li>
       <li>Optional, manual encrypted cloud backup of audio files.</li>
       <li>Sync of recording metadata across devices.</li>
     </ul>
@@ -328,7 +350,7 @@
       <li>Daily transcription usage count (for rate limiting)</li>
     </ul>
 
-    <p><strong>Audio files</strong> <span class="badge badge-amber">Firebase Storage — optional</span></p>
+    <p><strong>Audio files</strong> <span class="badge badge-amber">Cloud backup — optional</span></p>
     <div class="callout-warn">
       <p>
         Audio backup is <strong>entirely optional and always manually triggered.</strong>
@@ -337,21 +359,22 @@
       </p>
       <p>
         Before upload, audio bytes are encrypted on-device using AES-256.
-        Firebase Storage receives only ciphertext — Empyreal Works cannot listen to your recordings.
+        Our storage provider (Cloudflare R2) receives only ciphertext, never your original audio.
       </p>
     </div>
 
-    <p><strong>Audio for transcription</strong> <span class="badge badge-red">Gemini API</span></p>
+    <p><strong>Audio for transcription</strong> <span class="badge badge-red">OpenAI API</span></p>
     <div class="callout-alert">
       <p>
         When you tap the <strong>Transcribe</strong> button, the audio file for that recording is sent to
-        Google's Gemini API over HTTPS. This is the only time audio is transmitted to a third party.
+        the OpenAI API over HTTPS, through our own server so that no AI keys are stored in the app. This is the
+        only time unencrypted audio leaves your device.
       </p>
       <p>
         Transcription is only available to signed-in users and is subject to a daily rate limit.
-        We do not retain audio on our servers after the API call completes. Google's own data handling
-        is governed by the
-        <a href="https://ai.google.dev/terms" target="_blank" rel="noopener">Google Gemini API Terms of Service</a>.
+        Our server does not keep the audio after the request completes. OpenAI does not use API data to train
+        its models and may keep it for up to 30 days for abuse monitoring, as described in its
+        <a href="https://openai.com/policies/api-data-usage-policies" target="_blank" rel="noopener">API data usage policies</a>.
       </p>
     </div>
 
@@ -409,17 +432,21 @@
           <td>Stores recording metadata in your private user document.</td>
         </tr>
         <tr>
-          <td>Firebase Storage</td>
-          <td>Stores encrypted audio files when you choose to back them up.</td>
+          <td>Cloudflare (Workers and R2)</td>
+          <td>Runs our API server and stores encrypted audio files when you choose to back them up. <a href="https://www.cloudflare.com/privacypolicy/" target="_blank" rel="noopener">Privacy policy</a></td>
         </tr>
         <tr>
-          <td>Gemini API</td>
-          <td>Transcribes audio when you tap Transcribe. <a href="https://ai.google.dev/terms" target="_blank"
-              rel="noopener">Terms of service</a></td>
+          <td>OpenAI API</td>
+          <td>Transcribes audio when you tap Transcribe. <a href="https://openai.com/policies/api-data-usage-policies" target="_blank"
+              rel="noopener">API data usage policies</a></td>
+        </tr>
+        <tr>
+          <td>Firebase Crashlytics</td>
+          <td>Processes crash reports and reports of errors you run into in the app, with app and device information and a pseudonymous account identifier, so we can find and fix problems. It is not used for advertising or tracking.</td>
         </tr>
       </tbody>
     </table>
-    <p>No analytics platforms, advertising SDKs, crash-reporting tools, or other third-party services are used.</p>
+    <p>No analytics platforms, advertising SDKs or third-party tracking services are used. Firebase Crashlytics is used only for crash and error diagnostics.</p>
 
     <hr>
 
@@ -427,12 +454,13 @@
     <h2>6. Data Retention &amp; Deletion</h2>
     <ul>
       <li>Local recordings and preferences remain on your device until you delete them or uninstall the app.</li>
-      <li>Cloud metadata and encrypted audio are retained in your Firebase account until you delete them from the app or
+      <li>Cloud metadata and encrypted audio are retained in your account until you delete them from the app or
         delete your account.</li>
-      <li>Deleting a recording removes it from local storage, Firebase Storage (if backed up), and Firestore.</li>
+      <li>Deleting a recording removes it from local storage, our cloud storage (if backed up), and Firestore.</li>
       <li>To delete your account and all cloud data, go to <strong>Settings → Account → Delete Account</strong>. This
         action is permanent and irreversible.</li>
-      <li>We do not retain any data after account deletion.</li>
+      <li>Account deletion requests are completed automatically within 30 days: your account, cloud metadata,
+        transcripts and backed-up audio are all deleted. We do not retain any of it afterwards.</li>
     </ul>
 
     <hr>
@@ -442,7 +470,7 @@
     <ul>
       <li>Transcripts are encrypted with <strong>AES-256 on-device</strong> before being written to Firestore or local
         storage.</li>
-      <li>Audio files are encrypted with <strong>AES-256 on-device</strong> before being uploaded to Firebase Storage.
+      <li>Audio files are encrypted with <strong>AES-256 on-device</strong> before being uploaded to cloud storage.
       </li>
       <li>All network communication uses HTTPS/TLS.</li>
       <li>Encryption keys are derived from a secret embedded in the app build and are never transmitted.</li>
@@ -480,14 +508,21 @@
     <!-- 10. Contact -->
     <h2>10. Contact</h2>
     <p>
-      <strong>Adeleke Olasope / Empyreal Works</strong><br>
+      <strong>Adeleke Olasope, trading as Empyreal Digital Works</strong><br>
       <a href="mailto:hello@empyrealworks.com">hello@empyrealworks.com</a>
     </p>
 
     <p style="margin-top: 2rem;">Thank you for using Vocal Memo 🎙️</p>
 
-    <footer>
-      <p>Vocal Memo · Empyreal Works · Privacy Policy · Effective March 2026</p>
+    <footer class="legal-footer">
+      <nav aria-label="Site">
+        <a href="index.html">Vocal Memo</a>
+        <a href="privacy-policy.html">Privacy Policy</a>
+        <a href="terms.html">Terms of Service</a>
+        <a href="delete-my-data.html">Delete My Data</a>
+        <a href="mailto:hello@empyrealworks.com">Contact</a>
+      </nav>
+      <p class="copy">© 2026 Adeleke Olasope, trading as Empyreal Digital Works &nbsp;·&nbsp; <a href="https://empyrealworks.com" target="_blank" rel="noopener">A product by Empyreal Digital Works ↗</a></p>
     </footer>
 
   </div>

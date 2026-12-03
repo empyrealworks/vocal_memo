@@ -9,12 +9,10 @@ part 'env.g.dart';
 // build_runner is executed, making existing data undecryptable.
 @Envied(path: '.env', obfuscate: true, randomSeed: 42)
 abstract class Env {
-  @EnviedField(varName: 'GEMINI_API_KEY')
-  static final String geminiApiKey = _Env.geminiApiKey;
-  
-  @EnviedField(varName: 'GEMINI_MODEL')
-  static final String geminiModel = _Env.geminiModel;
-  
   @EnviedField(varName: 'ENCRYPTION_KEY')
   static final String encryptionKey = _Env.encryptionKey;
+
+  /// Base URL of the shared empyreal-api Cloudflare Worker (no trailing /v1).
+  @EnviedField(varName: 'EMPYREAL_API_URL')
+  static final String empyrealApiUrl = _Env.empyrealApiUrl;
 }

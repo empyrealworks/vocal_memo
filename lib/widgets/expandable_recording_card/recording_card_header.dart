@@ -138,9 +138,13 @@ class RecordingCardHeader extends ConsumerWidget {
                     style: Theme.of(context).textTheme.labelSmall,
                   ),
                   const SizedBox(width: 8),
-                  Text(
-                    recording.formattedTime,
-                    style: Theme.of(context).textTheme.labelSmall,
+                  Flexible(
+                    child: Text(
+                      recording.formattedTime,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.labelSmall,
+                    ),
                   ),
                   if (isTranscribing) ...[
                     const SizedBox(width: 8),

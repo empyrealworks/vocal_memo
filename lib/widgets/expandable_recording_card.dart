@@ -21,6 +21,7 @@ import 'expandable_recording_card/transcript_preview_box.dart';
 import 'expandable_recording_card/transport_controls.dart';
 import 'expandable_recording_card/waveform_player_area.dart';
 import 'feature_gate_dialog.dart';
+import '../services/error_reporter.dart';
 
 class ExpandableRecordingCard extends ConsumerStatefulWidget {
   final Recording recording;
@@ -288,12 +289,13 @@ class _ExpandableRecordingCardState
           );
         }
       }
-    } catch (e) {
+    } catch (e, st) {
+      final message = await ErrorReporter.capture(e, st, reason: 'Backup');
       if (mounted) {
-        setState(() => _backupError = e.toString());
+        setState(() => _backupError = message);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Backup error: $e'),
+            content: Text(message),
             backgroundColor: Colors.red,
           ),
         );
@@ -345,13 +347,10 @@ class _ExpandableRecordingCardState
           );
         }
       }
-    } catch (e) {
+    } catch (e, st) {
+      final message = await ErrorReporter.capture(e, st, reason: 'Download');
       if (mounted) {
-        final message =
-            e.toString().contains('offline') || e.toString().contains('Offline')
-            ? 'You\'re offline. Connect to download.'
-            : 'Download error: $e';
-        setState(() => _downloadError = e.toString());
+        setState(() => _downloadError = message);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(message), backgroundColor: Colors.red),
         );
@@ -393,30 +392,13 @@ class _ExpandableRecordingCardState
 
   Future<void> _transcribeRecording() async {
     final canTranscribe = ref.read(canTranscribeProvider);
-    final isAuthenticated = ref.read(authStateProvider).value != null;
-
-    if (!isAuthenticated && widget.recording.duration.inSeconds > 60) {
-      await FeatureGateDialog.show(
-        context,
-        title: 'Transcription Limit',
-        message: 'Free users can only transcribe recordings up to 1 minute.',
-        benefits: [
-          'Unlimited transcription length',
-          'Better AI model (Gemini 2.5)',
-          'Cloud backup & sync',
-          'Audio trimming tools',
-        ],
-      );
-      return;
-    }
-
     if (!canTranscribe) {
       await FeatureGateDialog.show(
         context,
         title: 'Transcription Requires Account',
         message: 'Sign up for free to transcribe recordings with AI.',
         benefits: [
-          'AI transcription with Gemini',
+          'AI transcription',
           'Cloud backup & sync',
           'Audio trimming tools',
           'Cross-device access',
@@ -425,7 +407,30 @@ class _ExpandableRecordingCardState
       return;
     }
 
-    final usage = await ref.read(dailyUsageProvider.future);
+    final replace = widget.recording.transcript?.isNotEmpty == true;
+    if (replace) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Transcribe again?'),
+          content: const Text(
+              'This replaces the current transcript, including any edits you made.'),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Cancel')),
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('Replace')),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+    }
+
+    // Read fresh: the cached provider could still hold yesterday's count.
+    final usage = await ref.read(rateLimitServiceProvider).getTodayUsage();
+    if (!mounted) return;
     if (!(usage['canTranscribe'] as bool)) {
       final resetTime = ref.read(rateLimitServiceProvider).getTimeUntilReset();
       if (mounted) {
@@ -448,20 +453,6 @@ class _ExpandableRecordingCardState
 
     try {
       final rateLimitService = ref.read(rateLimitServiceProvider);
-      final incremented = await rateLimitService.incrementUsage();
-      if (!incremented) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Could not increment usage. Please try again.'),
-              backgroundColor: Colors.red,
-            ),
-          );
-        }
-        return;
-      }
-      ref.invalidate(dailyUsageProvider);
-
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
@@ -486,7 +477,14 @@ class _ExpandableRecordingCardState
 
       await ref
           .read(transcriptionNotifierProvider(widget.recording.id).notifier)
-          .transcribe(widget.recording);
+          .transcribe(widget.recording, replace: replace);
+
+      // Counted only once it worked, so failures don't use up the daily limit.
+      await rateLimitService.incrementUsage().timeout(
+            const Duration(seconds: 10),
+            onTimeout: () => false,
+          );
+      if (mounted) ref.invalidate(dailyUsageProvider);
 
       if (mounted) {
         ScaffoldMessenger.of(context).hideCurrentSnackBar();
@@ -498,12 +496,13 @@ class _ExpandableRecordingCardState
           ),
         );
       }
-    } catch (e) {
+    } catch (e, st) {
+      final message = await ErrorReporter.capture(e, st, reason: 'Transcription');
       if (mounted) {
         ScaffoldMessenger.of(context).hideCurrentSnackBar();
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Transcription failed: ${e.toString()}'),
+            content: Text(message),
             backgroundColor: Colors.red,
           ),
         );
@@ -591,6 +590,8 @@ class _ExpandableRecordingCardState
                 WaveformPlayerArea(
                   controller: _waveformController,
                   recording: widget.recording,
+                  positionMs: _currentPositionMs,
+                  onSeek: _seekTo,
                 )
               else
                 Container(
@@ -613,15 +614,17 @@ class _ExpandableRecordingCardState
                           ).textTheme.displaySmall?.color,
                         ),
                         const SizedBox(width: 8),
-                        Text(
-                          widget.recording.isBackedUp
-                              ? 'Download audio to play'
-                              : 'Audio not uploaded yet',
-                          style: TextStyle(
-                            fontSize: 13,
-                            color: Theme.of(
-                              context,
-                            ).textTheme.displaySmall?.color,
+                        Flexible(
+                          child: Text(
+                            widget.recording.isBackedUp
+                                ? 'Download audio to play'
+                                : 'Audio not uploaded yet',
+                            style: TextStyle(
+                              fontSize: 13,
+                              color: Theme.of(
+                                context,
+                              ).textTheme.displaySmall?.color,
+                            ),
                           ),
                         ),
                       ],

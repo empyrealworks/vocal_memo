@@ -6,9 +6,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:record/record.dart';
 import 'package:vocal_memo/models/recording_settings.dart';
 import '../providers/settings_provider.dart';
+import '../services/error_reporter.dart';
 import '../services/recording_notification_service.dart';
 import '../theme/app_theme.dart';
 import '../providers/recording_provider.dart';
+import '../widgets/level_meter.dart';
 
 class LiveRecordingScreen extends ConsumerStatefulWidget {
   const LiveRecordingScreen({super.key});
@@ -23,7 +25,10 @@ class _LiveRecordingScreenState extends ConsumerState<LiveRecordingScreen>
   late Stopwatch _stopwatch;
   bool _isRecording    = false;
   bool _isPaused       = false;
-  bool _isSaving       = false; // true while we're writing + uploading
+  bool _isStarting     = false;
+  bool _isSaving       = false; // true while the file is being written
+  int _silentTicks     = 0;     // consecutive 100 ms readings with no sound
+  int _clipTicks       = 0;     // readings left to show the "too loud" warning
   Duration _recordingTime = Duration.zero;
 
   StreamSubscription<Amplitude>? _amplitudeSub;
@@ -95,6 +100,7 @@ class _LiveRecordingScreenState extends ConsumerState<LiveRecordingScreen>
   // ─── Exit guard ───────────────────────────────────────────────
 
   Future<bool> _onWillPop() async {
+    if (_isStarting || _isSaving) return false; // finishes by itself shortly
     if (!_isRecording) return true;
 
     final result = await showDialog<_ExitChoice>(
@@ -192,30 +198,72 @@ class _LiveRecordingScreenState extends ConsumerState<LiveRecordingScreen>
   // ─── Recording lifecycle ──────────────────────────────────────
 
   Future<void> _startRecording(RecordingSettings settings) async {
-    // Start the foreground service FIRST — on Android this is what keeps
-    // the process alive (and the mic open) when the app is backgrounded.
-    await RecordingNotificationService.start();
+    if (_isStarting) return; // the start beep leaves time for a second tap
+    setState(() => _isStarting = true);
+    final notifier = ref.read(recordingProvider.notifier);
 
-    await ref.read(recordingProvider.notifier).startRecording(settings);
+    try {
+      // Before the service: Android 14+ refuses to start a microphone service
+      // without this permission.
+      await notifier.ensureMicrophonePermission();
 
+      // The foreground service keeps the process alive (and the mic open) when
+      // the app is backgrounded.
+      await RecordingNotificationService.start();
+      await notifier.startRecording(settings);
+    } catch (e, st) {
+      await _dismissNotification(RecordingNotificationService.stopImmediately);
+      await _showFailure(e, st, 'Start recording');
+      if (mounted) setState(() => _isStarting = false);
+      return;
+    }
+    if (!mounted) return;
+
+    _silentTicks = 0;
     _amplitudeSub =
         ref.read(audioServiceProvider).onAmplitudeChanged.listen((amp) {
-          if (mounted) {
-            setState(() {
-              _amplitudes.add(amp.current);
-              if (_amplitudes.length > _maxAmplitudes) _amplitudes.removeAt(0);
-            });
-          }
+          if (!mounted) return;
+          setState(() {
+            // -160 (or -infinity) means no sound at all is arriving.
+            _silentTicks = amp.current > -160 ? 0 : _silentTicks + 1;
+            if (amp.current >= LevelMeter.clipDb) {
+              _clipTicks = 20; // 2 seconds, long enough to read
+            } else if (_clipTicks > 0) {
+              _clipTicks--;
+            }
+            _amplitudes.add(amp.current);
+            if (_amplitudes.length > _maxAmplitudes) _amplitudes.removeAt(0);
+          });
         });
 
     _stopwatch.start();
-    if (mounted) {
-      setState(() {
-        _isRecording = true;
-        _isPaused    = false;
-      });
-    }
+    setState(() {
+      _isStarting  = false;
+      _isRecording = true;
+      _isPaused    = false;
+    });
     _tickTimer();
+  }
+
+  /// The notification is secondary: never let it block or fail a recording.
+  Future<void> _dismissNotification(Future<void> Function() dismiss) async {
+    try {
+      await dismiss().timeout(const Duration(seconds: 6));
+    } catch (e, st) {
+      ErrorReporter.record(e, st, reason: 'Recording notification').ignore();
+    }
+  }
+
+  Future<void> _showFailure(Object e, StackTrace st, String reason) async {
+    final message = await ErrorReporter.capture(e, st, reason: reason);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message),
+        backgroundColor: Colors.red.shade700,
+        duration: const Duration(seconds: 8),
+      ),
+    );
   }
 
   void _tickTimer() {
@@ -264,13 +312,20 @@ class _LiveRecordingScreenState extends ConsumerState<LiveRecordingScreen>
       });
     }
 
-    // Save the recording (AudioService writes + extracts waveform, then Hive).
-    await ref.read(recordingProvider.notifier).stopRecording();
+    try {
+      await ref.read(recordingProvider.notifier).stopRecording();
+      // Show "Saved ✓" in the notification for 2 s, then dismiss it.
+      await _dismissNotification(RecordingNotificationService.showSavedThenStop);
+    } catch (e, st) {
+      await _dismissNotification(RecordingNotificationService.stopImmediately);
+      await _showFailure(e, st, 'Save recording');
+    }
+    _leave();
+  }
 
-    // Update the notification to "Saved ✓" for 2 s then dismiss it.
-    await RecordingNotificationService.showSavedThenStop();
-
-    if (mounted) Navigator.pop(context);
+  /// Closes this screen and any "recording in progress" dialog above it.
+  void _leave() {
+    if (mounted) Navigator.of(context).popUntil((route) => route.isFirst);
   }
 
   // ── Discard ───────────────────────────────────────────────────
@@ -285,8 +340,8 @@ class _LiveRecordingScreenState extends ConsumerState<LiveRecordingScreen>
       });
     }
     await ref.read(recordingProvider.notifier).discardRecording();
-    await RecordingNotificationService.stopImmediately();
-    if (mounted) Navigator.pop(context);
+    await _dismissNotification(RecordingNotificationService.stopImmediately);
+    _leave();
   }
 
   // ─── Build ────────────────────────────────────────────────────
@@ -302,7 +357,7 @@ class _LiveRecordingScreenState extends ConsumerState<LiveRecordingScreen>
       onPopInvokedWithResult: (didPop, _) async {
         if (didPop) return;
         final canLeave = await _onWillPop();
-        if (canLeave && mounted) Navigator.of(context).pop();
+        if (canLeave && mounted) Navigator.of(this.context).pop();
       },
       child: Scaffold(
         appBar: AppBar(
@@ -310,7 +365,7 @@ class _LiveRecordingScreenState extends ConsumerState<LiveRecordingScreen>
             icon: const Icon(Icons.close),
             onPressed: () async {
               final canLeave = await _onWillPop();
-              if (canLeave && mounted) Navigator.of(context).pop();
+              if (canLeave && mounted) Navigator.of(this.context).pop();
             },
           ),
           title: _isSaving
@@ -355,6 +410,16 @@ class _LiveRecordingScreenState extends ConsumerState<LiveRecordingScreen>
                           ),
                         ),
                       ),
+                      if (_isRecording)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(24, 12, 24, 0),
+                          child: LevelMeter(
+                            db: _isPaused || _amplitudes.isEmpty
+                                ? -160
+                                : _amplitudes.last,
+                            clipping: !_isPaused && _clipTicks > 0,
+                          ),
+                        ),
                       const SizedBox(height: 24),
 
                       // ── Elapsed time ─────────────────────────────────
@@ -396,6 +461,23 @@ class _LiveRecordingScreenState extends ConsumerState<LiveRecordingScreen>
                             style: TextStyle(
                               color: AppTheme.teal,
                               fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+
+                      // ── Microphone warning ───────────────────────────
+                      if (_isRecording && !_isPaused && _silentTicks >= 40)
+                        const Padding(
+                          padding:
+                          EdgeInsets.only(top: 16, left: 24, right: 24),
+                          child: Text(
+                            "We're not picking up any sound. Check that no other "
+                                'app is using the microphone and that microphone '
+                                'access is on.',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: Colors.red,
                               fontWeight: FontWeight.w600,
                             ),
                           ),
@@ -479,11 +561,12 @@ class _LiveRecordingScreenState extends ConsumerState<LiveRecordingScreen>
                     height: 56,
                     child: FloatingActionButton.extended(
                       heroTag: 'start',
-                      onPressed: () =>
-                          _startRecording(settings),
+                      onPressed: _isStarting
+                          ? null
+                          : () => _startRecording(settings),
                       backgroundColor: AppTheme.orange,
                       icon: const Icon(Icons.mic_rounded),
-                      label: const Text('Start Recording'),
+                      label: Text(_isStarting ? 'Starting…' : 'Start Recording'),
                     ),
                   ),
                 ),

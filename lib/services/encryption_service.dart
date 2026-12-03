@@ -62,7 +62,7 @@ class EncryptionService {
       return combined;
     } catch (e) {
       if (kDebugMode) print('❌ Encryption error (bytes): $e');
-      return bytes;
+      rethrow; // never fall back to uploading unencrypted audio
     }
   }
 

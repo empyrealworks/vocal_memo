@@ -34,18 +34,21 @@ class AudioEditorService {
         );
       }
 
+      // Same format as the source: -c copy can't put WAV or FLAC audio in an m4a.
+      final ext = inputPath.split('.').last;
+
       // Multiple segments - extract and concatenate
       final tempFiles = <String>[];
 
       // Extract each segment
       for (int i = 0; i < keepSegments.length; i++) {
         final segment = keepSegments[i];
-        final tempPath = '${recordingsDir.path}/temp_$i.m4a';
+        final tempPath = '${recordingsDir.path}/temp_$i.$ext';
 
         final startStr = _formatDuration(segment.start);
         final durationStr = _formatDuration(segment.duration);
 
-        final command = '-i "$inputPath" -ss $startStr -t $durationStr -c copy "$tempPath"';
+        final command = '-y -i "$inputPath" -ss $startStr -t $durationStr -c copy "$tempPath"';
         final session = await FFmpegKit.execute(command);
         final returnCode = await session.getReturnCode();
 
@@ -66,10 +69,10 @@ class AudioEditorService {
       await File(concatListPath).writeAsString(concatContent);
 
       // Concatenate all segments
-      final outputFileName = '${const Uuid().v4()}.m4a';
+      final outputFileName = '${const Uuid().v4()}.$ext';
       final outputPath = '${recordingsDir.path}/$outputFileName';
 
-      final concatCommand = '-f concat -safe 0 -i "$concatListPath" -c copy "$outputPath"';
+      final concatCommand = '-y -f concat -safe 0 -i "$concatListPath" -c copy "$outputPath"';
       final concatSession = await FFmpegKit.execute(concatCommand);
       final concatReturnCode = await concatSession.getReturnCode();
 
@@ -109,14 +112,14 @@ class AudioEditorService {
       final dir = await getApplicationDocumentsDirectory();
       final recordingsDir = Directory('${dir.path}/recordings');
 
-      final outputFileName = '${const Uuid().v4()}.m4a';
+      final outputFileName = '${const Uuid().v4()}.${inputPath.split('.').last}';
       final outputPath = '${recordingsDir.path}/$outputFileName';
 
       final startTimeStr = _formatDuration(startTime);
       final duration = endTime - startTime;
       final durationStr = _formatDuration(duration);
 
-      final command = '-i "$inputPath" -ss $startTimeStr -t $durationStr -c copy "$outputPath"';
+      final command = '-y -i "$inputPath" -ss $startTimeStr -t $durationStr -c copy "$outputPath"';
       final session = await FFmpegKit.execute(command);
       final returnCode = await session.getReturnCode();
 
@@ -132,49 +135,47 @@ class AudioEditorService {
     }
   }
 
-  /// Detect silence at start and end of audio file
-  Future<Map<String, Duration>?> detectSilence(String filePath) async {
+  /// The part of the recording between leading and trailing silence, or null
+  /// if there is no silence to trim (or it couldn't be analysed).
+  Future<TrimSegment?> detectSpeechRange(String filePath, Duration total) async {
     try {
-      final command = '-i "$filePath" -af silencedetect=noise=-30dB:d=0.5 -f null -';
-
-      final session = await FFmpegKit.execute(command);
-      final output = await session.getOutput();
-
-      if (output == null) return null;
-
-      Duration? silenceStart;
-      Duration? silenceEnd;
-
-      final lines = output.split('\n');
-      for (var line in lines) {
-        if (line.contains('silence_start')) {
-          if (silenceStart == null) {
-            final match = RegExp(r'silence_start: ([\d.]+)').firstMatch(line);
-            if (match != null) {
-              final seconds = double.parse(match.group(1)!);
-              silenceStart = Duration(milliseconds: (seconds * 1000).toInt());
-            }
-          }
-        }
-        if (line.contains('silence_end')) {
-          final match = RegExp(r'silence_end: ([\d.]+)').firstMatch(line);
-          if (match != null) {
-            final seconds = double.parse(match.group(1)!);
-            silenceEnd = Duration(milliseconds: (seconds * 1000).toInt());
-          }
-        }
-      }
-
-      return {
-        'start': silenceStart ?? Duration.zero,
-        'end': silenceEnd ?? Duration.zero,
-      };
+      final session = await FFmpegKit.execute(
+          '-i "$filePath" -af silencedetect=noise=-30dB:d=0.5 -f null -');
+      return parseSpeechRange(await session.getOutput() ?? '', total);
     } catch (e) {
-      if (kDebugMode) {
-        print('Error detecting silence: $e');
-      }
+      if (kDebugMode) print('Error detecting silence: $e');
       return null;
     }
+  }
+
+  /// Reads ffmpeg's silencedetect output. Pauses in the middle are kept.
+  static TrimSegment? parseSpeechRange(String output, Duration total) {
+    const edge = Duration(milliseconds: 200);
+    Duration seconds(String s) =>
+        Duration(milliseconds: (double.parse(s) * 1000).round());
+
+    final silences = <TrimSegment>[];
+    Duration? open;
+    for (final m in RegExp(r'silence_(start|end): (-?[\d.]+)').allMatches(output)) {
+      final t = seconds(m.group(2)!);
+      if (m.group(1) == 'start') {
+        open = t.isNegative ? Duration.zero : t;
+      } else if (open != null) {
+        silences.add(TrimSegment(start: open, end: t));
+        open = null;
+      }
+    }
+    if (open != null) silences.add(TrimSegment(start: open, end: total));
+    if (silences.isEmpty) return null;
+
+    var start = Duration.zero;
+    var end = total;
+    if (silences.first.start <= edge) start = silences.first.end;
+    if (silences.last.end >= total - edge) end = silences.last.start;
+
+    if (start >= end) return null; // silent throughout
+    if (start == Duration.zero && end == total) return null;
+    return TrimSegment(start: start, end: end);
   }
 
   /// Format duration for FFmpeg (HH:MM:SS.mmm)

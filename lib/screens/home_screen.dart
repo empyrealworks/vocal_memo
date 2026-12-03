@@ -81,8 +81,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         final titleMatch = r.displayTitle.toLowerCase().contains(query);
         final transcriptMatch =
             _searchFilters.searchTranscripts &&
-            r.transcript != null &&
-            r.transcript!.toLowerCase().contains(query);
+            r.displayTranscript.toLowerCase().contains(query);
         return titleMatch || transcriptMatch;
       }).toList();
     }
@@ -231,7 +230,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 const SizedBox(height: 8),
                 Expanded(
                   child: filtered.isEmpty
-                      ? _buildEmptyState()
+                      ? _buildEmptyState(hasRecordings: recordings.isNotEmpty)
                       : RefreshIndicator(
                           onRefresh: () => ref
                               .read(recordingProvider.notifier)
@@ -292,7 +291,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     );
   }
 
-  Widget _buildEmptyState() {
+  Widget _buildEmptyState({required bool hasRecordings}) {
     return Center(
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
@@ -304,12 +303,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           ),
           const SizedBox(height: 16),
           Text(
-            'No recordings yet',
+            hasRecordings ? 'No matching recordings' : 'No recordings yet',
             style: Theme.of(context).textTheme.headlineSmall,
           ),
           const SizedBox(height: 8),
           Text(
-            'Tap the microphone to start recording',
+            hasRecordings
+                ? 'Try a different search or filter'
+                : 'Tap the microphone to start recording',
             style: Theme.of(context).textTheme.bodyMedium,
           ),
         ],

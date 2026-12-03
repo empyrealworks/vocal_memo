@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:vocal_memo/providers/recording_provider.dart';
 import 'package:vocal_memo/providers/settings_provider.dart';
 import 'package:vocal_memo/services/audio_service.dart';
@@ -10,6 +11,7 @@ import '../models/recording_settings.dart';
 import '../theme/app_theme.dart';
 import '../providers/auth_provider.dart';
 import 'auth_screen.dart';
+import '../services/error_reporter.dart';
 
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
@@ -211,9 +213,9 @@ class SettingsScreen extends ConsumerWidget {
                 child: CircularProgressIndicator(strokeWidth: 2),
               ),
             ),
-            error: (e, _) => ListTile(
+            error: (_, __) => ListTile(
               title: const Text("Recording Device"),
-              subtitle: Text("Could not load devices: $e"),
+              subtitle: const Text("Could not load devices. Tap to retry."),
               leading: const Icon(Icons.mic_external_on_outlined),
               onTap: () => ref.invalidate(audioInputDevicesProvider),
             ),
@@ -243,15 +245,16 @@ class SettingsScreen extends ConsumerWidget {
             ),
           ),
           ListTile(
-            title: const Text("Sample Rate (Hz)"),
-            subtitle: Slider(
-              value: settings.sampleRate.toDouble(),
-              min: 8000,
-              max: 48000,
-              divisions: 4,
-              label: "${settings.sampleRate}",
+            title: const Text("Sample Rate"),
+            leading: const Icon(Icons.graphic_eq_outlined),
+            trailing: DropdownButton<int>(
+              value: RecordingSettings.nearestSampleRate(settings.sampleRate),
+              items: [
+                for (final rate in RecordingSettings.sampleRates)
+                  DropdownMenuItem(value: rate, child: Text("$rate Hz")),
+              ],
               onChanged: (v) =>
-                  updateSettings(settings.copyWith(sampleRate: v.toInt())),
+                  updateSettings(settings.copyWith(sampleRate: v!)),
             ),
           ),
           ListTile(
@@ -338,11 +341,13 @@ class SettingsScreen extends ConsumerWidget {
             leading: const Icon(Icons.info_outline),
             title: const Text("About"),
             subtitle: const Text("App version, developer info"),
-            onTap: () {
+            onTap: () async {
+              final version = (await PackageInfo.fromPlatform()).version;
+              if (!context.mounted) return;
               showAboutDialog(
                 context: context,
                 applicationName: "Vocal Memo",
-                applicationVersion: "1.3.5",
+                applicationVersion: version,
                 applicationLegalese: "© 2026 Adeleke Olasope",
               );
             },
@@ -480,7 +485,7 @@ class SettingsScreen extends ConsumerWidget {
                           ),
                           const SizedBox(height: 10),
                           for (final item in [
-                            'Your Firebase account & sign-in credentials',
+                            'Your account & sign-in details',
                             'All recording metadata & transcripts in the cloud',
                             'All backed-up audio files in cloud storage',
                           ])
@@ -597,7 +602,7 @@ class SettingsScreen extends ConsumerWidget {
                     ),
                     const SizedBox(height: 6),
                     DropdownButtonFormField<String>(
-                      value: selectedReason,
+                      initialValue: selectedReason,
                       decoration: InputDecoration(
                         border: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(10),
@@ -684,16 +689,15 @@ class SettingsScreen extends ConsumerWidget {
                                         Navigator.pop(sheetContext);
                                         _showDeletionConfirmation(context);
                                       }
-                                    } catch (e) {
+                                    } catch (e, st) {
                                       setSheetState(() => submitting = false);
+                                      final message = await ErrorReporter.capture(e, st, reason: 'Account deletion request');
                                       if (context.mounted) {
                                         ScaffoldMessenger.of(
                                           context,
                                         ).showSnackBar(
                                           SnackBar(
-                                            content: Text(
-                                              'Failed to submit: $e',
-                                            ),
+                                            content: Text(message),
                                             backgroundColor: Colors.red,
                                           ),
                                         );

@@ -4,8 +4,11 @@ import 'package:share_plus/share_plus.dart';
 import 'dart:io';
 import '../providers/selection_provider.dart';
 import '../providers/recording_provider.dart';
+import '../providers/auth_provider.dart';
 import '../theme/app_theme.dart';
+import 'batch_effects_dialog.dart';
 import 'custom_dialog.dart';
+import 'feature_gate_dialog.dart';
 
 class SelectionBar extends ConsumerWidget {
   const SelectionBar({super.key});
@@ -38,14 +41,22 @@ class SelectionBar extends ConsumerWidget {
               onPressed: () => ref.read(selectionProvider.notifier).clear(),
             ),
             const SizedBox(width: 8),
-            Text(
-              '$count selected',
-              style: const TextStyle(
-                fontWeight: FontWeight.bold,
-                fontSize: 16,
+            Expanded(
+              child: Text(
+                '$count selected',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontWeight: FontWeight.bold,
+                  fontSize: 16,
+                ),
               ),
             ),
-            const Spacer(),
+            IconButton(
+              icon: const Icon(Icons.equalizer_rounded, color: AppTheme.teal),
+              onPressed: () => _applyPreset(context, ref, selectedIds),
+              tooltip: 'Apply an Audio Studio preset',
+            ),
             IconButton(
               icon: const Icon(Icons.share_outlined, color: AppTheme.teal),
               onPressed: () => _shareSelected(context, ref, selectedIds),
@@ -62,6 +73,32 @@ class SelectionBar extends ConsumerWidget {
     );
   }
 
+  Future<void> _applyPreset(BuildContext context, WidgetRef ref, Set<String> ids) async {
+    if (!ref.read(canTrimProvider)) {
+      await FeatureGateDialog.show(
+        context,
+        title: 'Sign in required',
+        message: 'Sign in is required to use Audio Studio.',
+      );
+      return;
+    }
+    final effects = await pickPreset(context);
+    if (effects == null || !context.mounted) return;
+
+    final recordings =
+        ref.read(recordingProvider).where((r) => ids.contains(r.id)).toList();
+    final summary = await showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => BatchEffectsDialog(recordings: recordings, effects: effects),
+    );
+    if (!context.mounted) return;
+    ref.read(selectionProvider.notifier).clear();
+    if (summary != null) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(summary)));
+    }
+  }
+
   Future<void> _shareSelected(BuildContext context, WidgetRef ref, Set<String> ids) async {
     final recordings = ref.read(recordingProvider);
     final selectedRecordings = recordings.where((r) => ids.contains(r.id)).toList();
@@ -73,6 +110,7 @@ class SelectionBar extends ConsumerWidget {
       }
     }
 
+    if (!context.mounted) return;
     if (files.isNotEmpty) {
       await SharePlus.instance.share(ShareParams(
          files: files,

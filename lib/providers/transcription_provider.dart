@@ -2,17 +2,13 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../services/encryption_service.dart';
-import '../services/gemini_transcription_service.dart';
+import '../services/transcription_service.dart';
 import '../models/recording.dart';
-import 'auth_provider.dart';
 import 'recording_provider.dart';
+import '../services/error_reporter.dart';
 
-/// Provider for Gemini transcription service
-final geminiTranscriptionServiceProvider = Provider<GeminiTranscriptionService>((ref) {
-  // Watch the gemini model provider
-  final modelName = ref.watch(geminiModelProvider);
-  return GeminiTranscriptionService(modelName: modelName);
-});
+/// Speech-to-text (OpenAI via the empyreal-api Worker).
+final transcriptionServiceProvider = Provider<TranscriptionService>((ref) => TranscriptionService());
 
 /// State for tracking transcription progress
 class TranscriptionState {
@@ -41,16 +37,16 @@ class TranscriptionState {
 
 /// StateNotifier for managing transcription state
 class TranscriptionNotifier extends StateNotifier<TranscriptionState> {
-  final GeminiTranscriptionService _service;
+  final TranscriptionService _service;
   final Ref _ref;
 
   TranscriptionNotifier(this._service, this._ref)
       : super(const TranscriptionState());
 
   /// Transcribe a recording
-  Future<String?> transcribe(Recording recording) async {
-    // Don't re-transcribe if already has transcript
-    if (recording.transcript != null && recording.transcript!.isNotEmpty) {
+  Future<String?> transcribe(Recording recording, {bool replace = false}) async {
+    // Don't re-transcribe unless asked to
+    if (!replace && recording.transcript != null && recording.transcript!.isNotEmpty) {
       return recording.transcript;
     }
 
@@ -58,69 +54,44 @@ class TranscriptionNotifier extends StateNotifier<TranscriptionState> {
       // Update state to show transcribing
       state = const TranscriptionState(isTranscribing: true);
 
-      // Get the appropriate model for user's tier
-      final authService = _ref.read(authServiceProvider);
-      final model = authService.geminiModel;
+      if (kDebugMode) print('🎙️ Transcribing recording: ${recording.id}');
 
-      if (kDebugMode) {
-        print('🎯 Transcribing with model: $model (tier: ${authService.userTier})');
-      }
-      if (kDebugMode) {
-        print('🎙️ Recording: ${recording.id}');
-      }
+      final transcript = await _service.transcribeAudioFile(recording.filePath);
 
-      final transcript = await _service.transcribeAudioFile(
-        recording.filePath,
-        modelName: model,
+      // 🔐 ENCRYPT BEFORE SAVING
+      final encryptionService = EncryptionService();
+      final encryptedTranscript = encryptionService.encrypt(transcript);
+      // Update the recording with transcript
+      final recordingNotifier = _ref.read(recordingProvider.notifier);
+      final updatedRecording = recordingNotifier.latest(recording).copyWith(
+        transcript: encryptedTranscript,
+        isTranscribing: false,
       );
 
-      if (transcript != null && transcript.isNotEmpty) {
-        // 🔐 ENCRYPT BEFORE SAVING
-        final encryptionService = EncryptionService();
-        final encryptedTranscript = encryptionService.encrypt(transcript);
-        // Update the recording with transcript
-        final recordingNotifier = _ref.read(recordingProvider.notifier);
-        final updatedRecording = recording.copyWith(
-          transcript: encryptedTranscript,
-          isTranscribing: false,
-        );
+      await recordingNotifier.updateRecording(updatedRecording);
 
-        await recordingNotifier.updateRecording(updatedRecording);
+      // Update state
+      state = const TranscriptionState(isTranscribing: false);
 
-        // Sync to cloud if user is authenticated
-        if (authService.isAuthenticated) {
-          if (kDebugMode) {
-            print('☁️ Syncing transcript to cloud...');
-          }
-          final syncService = _ref.read(cloudSyncServiceProvider);
-          await syncService.syncRecordingToCloud(updatedRecording);
-        }
-
-        // Update state
-        state = const TranscriptionState(isTranscribing: false);
-
-        if (kDebugMode) {
-          print('✅ Transcription complete for ${recording.id}');
-        }
-        return transcript;
-      } else {
-        throw Exception('Transcription returned empty result');
+      if (kDebugMode) {
+        print('✅ Transcription complete for ${recording.id}');
       }
-    } catch (e) {
+      return transcript;
+    } catch (e, st) {
       if (kDebugMode) {
         print('❌ Transcription failed for ${recording.id}: $e');
       }
 
-      // Update state with error
+      // Store the friendly message (and report it if it's our fault).
       state = TranscriptionState(
         isTranscribing: false,
-        error: e.toString(),
+        error: await ErrorReporter.capture(e, st, reason: 'Transcription'),
       );
 
       // Mark recording as not transcribing
       final recordingNotifier = _ref.read(recordingProvider.notifier);
       await recordingNotifier.updateRecording(
-        recording.copyWith(isTranscribing: false),
+        recordingNotifier.latest(recording).copyWith(isTranscribing: false),
       );
 
       rethrow;
@@ -136,7 +107,7 @@ class TranscriptionNotifier extends StateNotifier<TranscriptionState> {
 final transcriptionNotifierProvider =
 StateNotifierProvider.family<TranscriptionNotifier, TranscriptionState, String>(
       (ref, recordingId) {
-    final service = ref.watch(geminiTranscriptionServiceProvider);
+    final service = ref.watch(transcriptionServiceProvider);
     return TranscriptionNotifier(service, ref);
   },
 );

@@ -6,6 +6,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:path_provider/path_provider.dart';
 import 'dart:io';
 import '../services/encryption_service.dart';
+import '../services/error_reporter.dart';
 import '../theme/app_theme.dart';
 import '../models/recording.dart';
 import '../providers/recording_provider.dart';
@@ -67,8 +68,10 @@ class _TranscriptViewerScreenState
       final encryptionService = EncryptionService();
       final encrypted = encryptionService.encrypt(newTranscript);
       await ref.read(recordingProvider.notifier).updateRecording(
-        widget.recording.copyWith(transcript: encrypted),
+        ref.read(recordingProvider.notifier).latest(widget.recording)
+            .copyWith(transcript: encrypted),
       );
+      if (!mounted) return;
       setState(() {
         _hasChanges = false;
         _isEditing = false;
@@ -82,10 +85,8 @@ class _TranscriptViewerScreenState
           ),
         );
       }
-    } catch (e) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Failed to save: $e'), backgroundColor: Colors.red),
-      );
+    } catch (e, st) {
+      await _showFailure(e, st, 'Transcript save');
     }
   }
 
@@ -103,34 +104,27 @@ class _TranscriptViewerScreenState
     }
   }
 
+  /// Opens the share sheet with a .txt file, so the user picks where it goes
+  /// (the app's own folder isn't visible to them).
   Future<void> _saveToFile() async {
     try {
-      final directory = await getApplicationDocumentsDirectory();
-      final transcriptsDir = Directory('${directory.path}/transcripts');
-      if (!await transcriptsDir.exists()) {
-        await transcriptsDir.create(recursive: true);
-      }
-      final fileName =
-          '${widget.recording.displayTitle}_transcript.txt';
-      final file = File('${transcriptsDir.path}/$fileName');
+      final dir = await getTemporaryDirectory();
+      final name = widget.recording.displayTitle
+          .replaceAll(RegExp(r'[\\/:*?"<>|\n]'), '-');
+      final file = File('${dir.path}/${name.length > 80 ? name.substring(0, 80) : name}.txt');
       await file.writeAsString(_textController.text);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Saved to: ${file.path}'),
-            backgroundColor: AppTheme.teal,
-            duration: const Duration(seconds: 3),
-          ),
-        );
-      }
-    } catch (e) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Failed to save file: $e'),
-          backgroundColor: Colors.red,
-        ),
-      );
+      await SharePlus.instance.share(ShareParams(files: [XFile(file.path)]));
+    } catch (e, st) {
+      await _showFailure(e, st, 'Transcript file');
     }
+  }
+
+  Future<void> _showFailure(Object e, StackTrace st, String reason) async {
+    final message = await ErrorReporter.capture(e, st, reason: reason);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message), backgroundColor: Colors.red),
+    );
   }
 
   Future<void> _shareTranscript() async {
@@ -141,13 +135,8 @@ class _TranscriptViewerScreenState
           subject: 'Transcript: ${widget.recording.displayTitle}',
         ),
       );
-    } catch (e) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Failed to share: $e'),
-          backgroundColor: Colors.red,
-        ),
-      );
+    } catch (e, st) {
+      await _showFailure(e, st, 'Transcript share');
     }
   }
 
@@ -156,7 +145,8 @@ class _TranscriptViewerScreenState
   Future<void> _deleteTranscript() async {
     try {
       await ref.read(recordingProvider.notifier).updateRecording(
-        widget.recording.copyWith(transcript: null),
+        ref.read(recordingProvider.notifier).latest(widget.recording)
+            .copyWith(clearTranscript: true),
       );
       if (mounted) {
         // Show the confirmation snackbar on the screen below before popping.
@@ -169,15 +159,8 @@ class _TranscriptViewerScreenState
         );
         Navigator.pop(context);
       }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Failed to delete transcript: $e'),
-            backgroundColor: Colors.red,
-          ),
-        );
-      }
+    } catch (e, st) {
+      await _showFailure(e, st, 'Transcript delete');
     }
   }
 
@@ -261,8 +244,12 @@ class _TranscriptViewerScreenState
 
   @override
   Widget build(BuildContext context) {
-    return WillPopScope(
-      onWillPop: _onWillPop,
+    return PopScope(
+      canPop: !_hasChanges,
+      onPopInvokedWithResult: (didPop, _) async {
+        if (didPop) return;
+        if (await _onWillPop() && mounted) Navigator.of(this.context).pop();
+      },
       child: Scaffold(
         appBar: AppBar(
           title: const Text('Transcript'),
@@ -438,7 +425,7 @@ class _TranscriptViewerScreenState
   //
   // Fix: the button simply returns `true` from the dialog. All actual deletion
   //   logic lives in `_deleteTranscript()`, which only clears the transcript
-  //   field via `copyWith(transcript: null)` and then pops the screen.
+  //   field via `copyWith(clearTranscript: true)` and then pops the screen.
 
   Future<void> _showDeleteTranscriptDialog() async {
     final shouldDelete = await showDialog<bool>(

@@ -63,6 +63,13 @@ class RecordingSettings extends HiveObject {
     this.stereoRecording = false,
   });
 
+  /// Rates every supported format can encode.
+  static const sampleRates = [8000, 16000, 22050, 44100, 48000];
+
+  /// Older versions could store unsupported rates (e.g. 18000).
+  static int nearestSampleRate(int rate) => sampleRates
+      .reduce((a, b) => (a - rate).abs() <= (b - rate).abs() ? a : b);
+
   RecordingSettings copyWith({
     bool? autoGainControl,
     bool? noiseSuppression,

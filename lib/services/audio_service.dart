@@ -4,6 +4,7 @@
 // after writing the asset bytes to a temp file. This keeps audio_waveforms
 // as the single audio dependency for the whole project.
 
+import 'dart:async';
 import 'dart:io';
 import 'package:audio_waveforms/audio_waveforms.dart';
 import 'package:flutter/foundation.dart';
@@ -13,6 +14,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:record/record.dart';
 import 'package:uuid/uuid.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
+import 'error_reporter.dart';
 import '../models/recording.dart';
 import '../models/recording_settings.dart';
 
@@ -24,13 +26,39 @@ import '../models/recording_settings.dart';
 /// Beeps are played via a temporary PlayerController. The MP3 asset is
 /// written to the temp directory once per beep call (the OS caches the
 /// write so the second call is negligible).
+/// A recording problem the user can act on. [message] is shown as-is; set
+/// [report] when the team should hear about it too.
+class RecordingException implements Exception {
+  final String message;
+  final bool report;
+  const RecordingException(this.message, {this.report = false});
+
+  static const permissionDenied = RecordingException(
+      'Vocal Memo needs microphone access to record. Allow it in your phone\'s app settings.');
+
+  @override
+  String toString() => message;
+}
+
 class AudioService {
-  final AudioRecorder _audioRecorder = AudioRecorder();
+  // Replaced when it hangs: the plugin queues calls per instance, so after one
+  // stuck stop() every later call on that instance would wait forever too.
+  AudioRecorder _audioRecorder;
+
+  final AudioRecorder Function() _createRecorder;
+
+  AudioService({AudioRecorder Function()? createRecorder})
+      : this._(createRecorder ?? AudioRecorder.new);
+
+  AudioService._(this._createRecorder) : _audioRecorder = _createRecorder();
+
+  /// Longest we wait for the recorder to finish writing the file. The plugin's
+  /// stop() never returns if the microphone has stopped delivering audio.
+  static const _stopTimeout = Duration(seconds: 20);
 
   String? _currentRecordingPath;
   DateTime? _recordingStartTime;
   Duration _accumulatedDuration = Duration.zero;
-  DateTime? _pauseStartTime;
   bool _isPaused = false;
   int _currentChannels = 1;
 
@@ -143,11 +171,10 @@ class AudioService {
 
       // Play with a dedicated controller.
       beepController = PlayerController();
-      await beepController.preparePlayer(
-        path: tempPath,
-        shouldExtractWaveform: false,
-      );
-      await beepController.startPlayer();
+      await beepController
+          .preparePlayer(path: tempPath, shouldExtractWaveform: false)
+          .timeout(const Duration(seconds: 3));
+      await beepController.startPlayer().timeout(const Duration(seconds: 3));
 
       // Wait for natural completion (with a 3-second safety timeout).
       await beepController.onCompletion.first.timeout(
@@ -172,10 +199,12 @@ class AudioService {
   ///
   /// If [settings.enableBeeps] is true the start beep plays and completes
   /// before the microphone opens, so it is never captured in the file.
-  Future<Recording?> startRecording(RecordingSettings settings) async {
+  ///
+  /// Throws if the microphone can't be opened.
+  Future<void> startRecording(RecordingSettings settings) async {
     try {
       final hasPermission = await requestMicrophonePermission();
-      if (!hasPermission) throw Exception('Microphone permission denied');
+      if (!hasPermission) throw RecordingException.permissionDenied;
 
       final dir = await getApplicationDocumentsDirectory();
       final recordingsDir = Directory('${dir.path}/recordings');
@@ -183,8 +212,8 @@ class AudioService {
         await recordingsDir.create(recursive: true);
       }
 
-      final fileName = '${const Uuid().v4()}.${settings.audioFormat}';
-      _currentRecordingPath = '${recordingsDir.path}/$fileName';
+      String newPath() =>
+          '${recordingsDir.path}/${const Uuid().v4()}.${settings.audioFormat}';
 
       _enableBeeps = settings.enableBeeps;
 
@@ -195,10 +224,6 @@ class AudioService {
         await _playBeep(true);
         if (kDebugMode) print('✅ Start beep done — opening microphone');
       }
-
-      _recordingStartTime = DateTime.now();
-      _accumulatedDuration = Duration.zero;
-      _isPaused = false;
 
       // Handle custom input device selection
       InputDevice? selectedDevice;
@@ -235,10 +260,10 @@ class AudioService {
         );
       }
 
-      await _audioRecorder.start(
+      await openMicrophone(
         RecordConfig(
           encoder: _getEncoderFromFormat(settings.audioFormat),
-          sampleRate: settings.sampleRate,
+          sampleRate: RecordingSettings.nearestSampleRate(settings.sampleRate),
           bitRate: settings.bitRate,
           autoGain: settings.autoGainControl,
           noiseSuppress: settings.noiseSuppression,
@@ -246,16 +271,84 @@ class AudioService {
           numChannels: _currentChannels,
           device: selectedDevice,
         ),
-        path: _currentRecordingPath!,
+        newPath,
       );
 
+      _accumulatedDuration = Duration.zero;
+      _isPaused = false;
+
       if (kDebugMode) print('🎙️ Recording started: $_currentRecordingPath');
-      return null;
     } catch (e) {
       if (kDebugMode) print('Error starting recording: $e');
+      _currentRecordingPath = null;
       await WakelockPlus.disable();
-      return null;
+      rethrow;
     }
+  }
+
+  /// Starts recording to [newPath], and tries once more with a different setup
+  /// if no audio arrives.
+  ///
+  /// On some phones another listener (e.g. "Hey Google") keeps the microphone
+  /// and our session gets nothing. Opening a second, differently configured
+  /// session while the first is still open makes Android hand it over.
+  @visibleForTesting
+  Future<void> openMicrophone(RecordConfig config, String Function() newPath) async {
+    _currentRecordingPath = newPath();
+    _recordingStartTime = DateTime.now();
+    await _audioRecorder.start(config, path: _currentRecordingPath!);
+
+    // Only Android reports "nothing read yet" reliably. A microphone the user
+    // picked is left alone.
+    if (defaultTargetPlatform != TargetPlatform.android || config.device != null) return;
+    if (await _audioArrives()) return;
+
+    final stuck = _audioRecorder;
+    final stuckPath = _currentRecordingPath!;
+    final retry = _createRecorder();
+    final path = newPath();
+    try {
+      final mics = (await retry.listInputDevices())
+          .where((d) => d.label.contains('built-in microphone'));
+      await retry.start(
+        RecordConfig(
+          encoder: config.encoder,
+          // Must differ, or Android reuses the input that isn't working.
+          sampleRate: config.sampleRate == 48000 ? 44100 : 48000,
+          bitRate: config.bitRate,
+          autoGain: config.autoGain,
+          noiseSuppress: config.noiseSuppress,
+          echoCancel: config.echoCancel,
+          numChannels: 1,
+          device: mics.isEmpty ? null : mics.first,
+        ),
+        path: path,
+      );
+    } catch (e, st) {
+      // Keep the first session; the screen warns that there is no sound.
+      ErrorReporter.record(e, st, reason: 'Microphone retry').ignore();
+      return;
+    }
+
+    _audioRecorder = retry;
+    _currentRecordingPath = path;
+    _recordingStartTime = DateTime.now();
+    _currentChannels = 1;
+    ErrorReporter.record(StateError('No audio from the microphone; retried'),
+            StackTrace.current, reason: 'Microphone retry').ignore();
+
+    // Not awaited: this may never finish. Its file has no audio.
+    stuck.stop().then((_) => File(stuckPath).delete()).ignore();
+  }
+
+  /// Whether any audio was read within 1.5 s. Exactly -160 means the plugin has
+  /// read nothing; silence reads as another value (or -infinity).
+  Future<bool> _audioArrives() async {
+    for (var i = 0; i < 15; i++) {
+      if ((await _audioRecorder.getAmplitude()).current != -160) return true;
+      await Future.delayed(const Duration(milliseconds: 100));
+    }
+    return false;
   }
 
   AudioEncoder _getEncoderFromFormat(String format) {
@@ -277,17 +370,29 @@ class AudioService {
   ///
   /// The microphone closes first, then the stop beep plays (if enabled),
   /// so the beep is never captured in the file.
-  Future<Recording?> stopRecording() async {
+  ///
+  /// Throws if nothing could be saved.
+  Future<Recording> stopRecording() async {
     try {
       if (kDebugMode) print('⏹️ Stopping recording…');
 
-      final path = await _audioRecorder.stop();
-      await WakelockPlus.disable();
-
-      if (path == null || _currentRecordingPath == null) return null;
-
+      // Measured before stop(), which can take a while on long recordings.
       if (!_isPaused && _recordingStartTime != null) {
         _accumulatedDuration += DateTime.now().difference(_recordingStartTime!);
+        _recordingStartTime = null;
+      }
+
+      final path = await _stopRecorder(_stopTimeout);
+      await WakelockPlus.disable();
+
+      if (path == null || _currentRecordingPath == null) {
+        throw StateError('Recorder stopped without a file');
+      }
+      final written = File(path);
+      if (!await written.exists() || await written.length() == 0) {
+        throw const RecordingException(
+            "No sound was captured, so there was nothing to save. Check that no other app is using the microphone.",
+            report: true);
       }
 
       if (_enableBeeps) {
@@ -306,8 +411,6 @@ class AudioService {
       );
 
       _currentRecordingPath = null;
-      _recordingStartTime = null;
-      _pauseStartTime = null;
       _accumulatedDuration = Duration.zero;
       _isPaused = false;
 
@@ -315,8 +418,25 @@ class AudioService {
       return recording;
     } catch (e) {
       if (kDebugMode) print('Error stopping recording: $e');
+      _currentRecordingPath = null;
+      _recordingStartTime = null;
+      _accumulatedDuration = Duration.zero;
+      _isPaused = false;
       await WakelockPlus.disable();
-      return null;
+      rethrow;
+    }
+  }
+
+  /// Stops the recorder, giving up after [limit] if the microphone is stuck.
+  Future<String?> _stopRecorder(Duration limit) async {
+    try {
+      return await _audioRecorder.stop().timeout(limit);
+    } on TimeoutException {
+      _audioRecorder = _createRecorder();
+      throw const RecordingException(
+          "Your phone's microphone stopped responding, so this recording couldn't be saved. "
+          'Close Vocal Memo completely and try again. If it keeps happening, restart your phone.',
+          report: true);
     }
   }
 
@@ -325,7 +445,6 @@ class AudioService {
       await _audioRecorder.pause();
       if (!_isPaused && _recordingStartTime != null) {
         _accumulatedDuration += DateTime.now().difference(_recordingStartTime!);
-        _pauseStartTime = DateTime.now();
         _isPaused = true;
       }
       if (kDebugMode) print('⏸️ Recording paused');
@@ -357,7 +476,7 @@ class AudioService {
   /// Discards the current recording without saving — deletes the partial file.
   Future<void> discardRecording() async {
     try {
-      final path = await _audioRecorder.stop();
+      final path = await _stopRecorder(const Duration(seconds: 5));
       await WakelockPlus.disable();
       if (path != null) {
         final file = File(path);
@@ -365,7 +484,6 @@ class AudioService {
       }
       _currentRecordingPath = null;
       _recordingStartTime = null;
-      _pauseStartTime = null;
       _accumulatedDuration = Duration.zero;
       _isPaused = false;
       if (kDebugMode) print('🗑️ Recording discarded');
@@ -375,7 +493,10 @@ class AudioService {
     }
   }
 
-  /// Extracts waveform data for caching.
+  /// Extracts waveform data for caching; empty if it fails.
+  ///
+  /// The plugin never replies when the decoded audio is a little shorter than
+  /// the file claims, hence the timeout.
   Future<List<double>> extractWaveformData(String path) async {
     final controller = PlayerController();
     try {
@@ -383,7 +504,7 @@ class AudioService {
       return await controller.waveformExtraction.extractWaveformData(
         path: path,
         noOfSamples: 100, // Pre-calculate 100 points for the summary waveform
-      );
+      ).timeout(const Duration(seconds: 60));
     } catch (e) {
       if (kDebugMode) print('Error extracting waveform: $e');
       return [];

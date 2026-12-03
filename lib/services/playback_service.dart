@@ -10,7 +10,9 @@ import 'package:audio_waveforms/audio_waveforms.dart';
 import 'package:flutter/foundation.dart';
 
 class PlaybackService {
-  final PlayerController _controller = PlayerController();
+  // Every 50 ms, so the Audio Studio analyser follows smoothly.
+  final PlayerController _controller = PlayerController()
+    ..updateFrequency = UpdateFrequency.high;
   String? _currentFilePath;
   double _playbackSpeed = 1.0;
 
@@ -106,7 +108,7 @@ class PlaybackService {
 
   Future<void> skipForward(Duration by) async {
     try {
-      final currentMs = await _controller.getDuration(DurationType.current) ?? 0;
+      final currentMs = await _controller.getDuration(DurationType.current);
       final newMs = (currentMs + by.inMilliseconds)
           .clamp(0, _controller.maxDuration);
       await _controller.seekTo(newMs);
@@ -117,7 +119,7 @@ class PlaybackService {
 
   Future<void> skipBackward(Duration by) async {
     try {
-      final currentMs = await _controller.getDuration(DurationType.current) ?? 0;
+      final currentMs = await _controller.getDuration(DurationType.current);
       final newMs = (currentMs - by.inMilliseconds)
           .clamp(0, _controller.maxDuration);
       await _controller.seekTo(newMs);

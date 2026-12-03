@@ -63,7 +63,7 @@ class  StorageService {
     return recordings
         .where((rec) =>
     rec.displayTitle.toLowerCase().contains(lowerQuery) ||
-        (rec.transcript?.toLowerCase().contains(lowerQuery) ?? false))
+        rec.displayTranscript.toLowerCase().contains(lowerQuery))
         .toList();
   }
 
@@ -98,6 +98,12 @@ class  StorageService {
   static Future<void> setOnboardingComplete(bool value) async {
     await _onboardingBox.put('onboarding_complete', value);
   }
+
+  /// The account that last used this device, so one person's local recordings
+  /// are never uploaded to another person's account.
+  static String? getLastUserId() => _onboardingBox.get('last_user_id') as String?;
+
+  static Future<void> setLastUserId(String uid) => _onboardingBox.put('last_user_id', uid);
 
   // Home screen tutorial (spotlight walkthrough)
   static bool getHomeTutorialSeen() {

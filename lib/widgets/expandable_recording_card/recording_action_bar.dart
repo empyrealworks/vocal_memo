@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../models/recording.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/connectivity_provider.dart';
+import '../../screens/audio_studio_screen.dart';
 import '../../screens/trim_screen.dart';
 import '../../theme/app_theme.dart';
 import '../feature_gate_dialog.dart';
@@ -46,6 +47,24 @@ class RecordingActionBar extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    // Six full-size buttons need 288 px; narrow phones get slimmer ones.
+    return LayoutBuilder(
+      builder: (context, box) => box.maxWidth >= 290
+          ? _buildButtons(context, ref)
+          : IconButtonTheme(
+              data: IconButtonThemeData(
+                style: IconButton.styleFrom(
+                  minimumSize: const Size(40, 48),
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+              ),
+              child: _buildButtons(context, ref),
+            ),
+    );
+  }
+
+  Widget _buildButtons(BuildContext context, WidgetRef ref) {
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceEvenly,
       children: [
@@ -71,6 +90,32 @@ class RecordingActionBar extends ConsumerWidget {
             );
           },
           tooltip: 'Trim',
+        ),
+
+        // ── Audio Studio Button ──
+        IconButton(
+          icon: const Icon(Icons.equalizer_rounded),
+          color: AppTheme.teal,
+          onPressed: !audioAvailableLocally
+              ? null
+              : () {
+                  if (!ref.read(canTrimProvider)) {
+                    FeatureGateDialog.show(
+                      context,
+                      title: 'Sign in required',
+                      message: 'Sign in is required to use Audio Studio.',
+                    );
+                    return;
+                  }
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (context) =>
+                          AudioStudioScreen(recording: recording),
+                    ),
+                  );
+                },
+          tooltip: 'Audio Studio',
         ),
 
         // ── Transcribe Button with Badge ──

@@ -1,5 +1,6 @@
 // lib/models/recording.dart
 import 'package:intl/intl.dart';
+import 'package:vocal_memo/services/empyreal_api.dart';
 import 'package:vocal_memo/services/encryption_service.dart';
 
 class Recording {
@@ -20,7 +21,7 @@ class Recording {
   /// Number of audio channels (1 for mono, 2 for stereo).
   final int numChannels;
 
-  /// Firebase Storage download URL for the encrypted audio backup.
+  /// Download URL for the encrypted audio backup.
   /// Null until the user manually triggers a backup.
   final String? backupUrl;
 
@@ -42,8 +43,9 @@ class Recording {
     this.backupUrl,
   });
 
-  /// Whether this recording has been backed up to Firebase Storage.
-  bool get isBackedUp => backupUrl != null && backupUrl!.isNotEmpty;
+  /// Whether a reachable cloud backup exists. Old Firebase Storage backups
+  /// don't count: they can't be downloaded, so the user should back up again.
+  bool get isBackedUp => backupUrl != null && EmpyrealApi.isOurUrl(backupUrl!);
 
   bool get isStereo => numChannels == 2;
 
@@ -60,10 +62,12 @@ class Recording {
 
   String get formattedTime => DateFormat('h:mm a').format(createdAt);
 
+  // Search reads every transcript on each keystroke; decrypt each one once.
+  static final Map<String, String> _decrypted = {};
+
   String get displayTranscript {
     if (transcript == null || transcript!.isEmpty) return '';
-    final encryptionService = EncryptionService();
-    return encryptionService.decrypt(transcript!);
+    return _decrypted[transcript!] ??= EncryptionService().decrypt(transcript!);
   }
 
   // ─── Serialisation ────────────────────────────────────────────
@@ -142,6 +146,7 @@ class Recording {
     int? numChannels,
     String? backupUrl,
     bool clearBackupUrl = false,
+    bool clearTranscript = false,
   }) =>
       Recording(
         id: id ?? this.id,
@@ -154,7 +159,7 @@ class Recording {
         isPinned: isPinned ?? this.isPinned,
         tags: tags ?? this.tags,
         folderId: folderId ?? this.folderId,
-        transcript: transcript ?? this.transcript,
+        transcript: clearTranscript ? null : (transcript ?? this.transcript),
         isTranscribing: isTranscribing ?? this.isTranscribing,
         waveformData: waveformData ?? this.waveformData,
         numChannels: numChannels ?? this.numChannels,

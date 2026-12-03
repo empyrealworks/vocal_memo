@@ -15,7 +15,7 @@
   <link rel="manifest" href="images/site.webmanifest">
   <link rel="shortcut icon" href="images/favicon.ico">
 
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=Inter:wght@400;600;700&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
 
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
@@ -218,17 +218,39 @@
     @media (max-width: 600px) {
       h1 { font-size: 2rem; }
     }
+
+    /* Shared with terms.html: studio typography, top links and footer */
+    h1 { font-family: 'Fraunces', serif; font-weight: 600; }
+    h2 { font-family: 'Fraunces', serif; font-weight: 500; font-size: 1.4rem; }
+    .topbar { display: flex; flex-wrap: wrap; gap: 0.75rem 1.25rem; align-items: center; justify-content: space-between; margin-bottom: 2.5rem; }
+    .topbar .back-link { margin-bottom: 0; }
+    .toplinks { display: flex; gap: 1.25rem; font-size: 0.8rem; }
+    .toplinks a { color: rgba(255,255,255,0.45); text-decoration: none; }
+    .toplinks a:hover, .toplinks a[aria-current] { color: #FFFFFF; }
+    .legal-footer nav { display: flex; flex-wrap: wrap; gap: 0.5rem 1.5rem; margin-bottom: 1rem; }
+    .legal-footer nav a { color: rgba(255,255,255,0.6); text-decoration: none; }
+    .legal-footer nav a:hover { color: #FFFFFF; }
+    .legal-footer .copy { font-family: 'JetBrains Mono', monospace; font-size: 0.68rem; letter-spacing: 0.12em; text-transform: uppercase; color: rgba(255,255,255,0.35); }
+    .legal-footer .copy a { color: rgba(255,255,255,0.55); text-decoration: none; }
+    .legal-footer .copy a:hover { color: #FF7A1A; }
   </style>
 </head>
 
 <body>
   <div class="container">
 
-    <a href="index.html" class="back-link">← Back to Vocal Memo</a>
+    <div class="topbar">
+      <a href="index.html" class="back-link">← Back to Vocal Memo</a>
+      <nav class="toplinks" aria-label="Legal">
+        <a href="privacy-policy.html">Privacy</a>
+        <a href="terms.html">Terms</a>
+        <a href="delete-my-data.html" aria-current="page">Delete my data</a>
+      </nav>
+    </div>
 
     <h1>Data Deletion</h1>
     <p class="meta">
-      Vocal Memo &nbsp;·&nbsp; Empyreal Works &nbsp;·&nbsp; Last updated March 2026
+      Vocal Memo &nbsp;·&nbsp; Empyreal Digital Works &nbsp;·&nbsp; Last updated December 2026
     </p>
 
     <div class="highlight">
@@ -326,7 +348,7 @@
         </tr>
         <tr>
           <td>Backed-up audio files</td>
-          <td>Firebase Storage</td>
+          <td>Cloudflare R2 (encrypted)</td>
           <td><span class="badge badge-red">Yes</span></td>
         </tr>
         <tr>
@@ -373,7 +395,7 @@
     <!-- Contact -->
     <h2>Contact</h2>
     <p>
-      <strong>Adeleke Olasope / Empyreal Works</strong><br>
+      <strong>Adeleke Olasope, trading as Empyreal Digital Works</strong><br>
       <a href="mailto:hello@empyrealworks.com">hello@empyrealworks.com</a>
     </p>
     <p>
@@ -381,8 +403,15 @@
       <a href="privacy-policy.html">Privacy Policy</a>.
     </p>
 
-    <footer>
-      <p>Vocal Memo &nbsp;·&nbsp; Empyreal Works &nbsp;·&nbsp; Data Deletion Policy &nbsp;·&nbsp; March 2026</p>
+    <footer class="legal-footer">
+      <nav aria-label="Site">
+        <a href="index.html">Vocal Memo</a>
+        <a href="privacy-policy.html">Privacy Policy</a>
+        <a href="terms.html">Terms of Service</a>
+        <a href="delete-my-data.html">Delete My Data</a>
+        <a href="mailto:hello@empyrealworks.com">Contact</a>
+      </nav>
+      <p class="copy">© 2026 Adeleke Olasope, trading as Empyreal Digital Works &nbsp;·&nbsp; <a href="https://empyrealworks.com" target="_blank" rel="noopener">A product by Empyreal Digital Works ↗</a></p>
     </footer>
 
   </div>

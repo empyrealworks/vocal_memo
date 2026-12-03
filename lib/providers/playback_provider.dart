@@ -1,4 +1,6 @@
 // lib/providers/playback_provider.dart
+import 'dart:async';
+
 import 'package:audio_waveforms/audio_waveforms.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -28,6 +30,7 @@ final playbackServiceProvider = Provider.autoDispose((ref) {
 // ---------------------------------------------------------------------------
 class PlaybackNotifier extends StateNotifier<PlaybackState> {
   final PlaybackService _playbackService;
+  final List<StreamSubscription<void>> _subs = [];
 
   PlaybackNotifier(this._playbackService) : super(PlaybackState()) {
     _initializeListeners();
@@ -35,28 +38,29 @@ class PlaybackNotifier extends StateNotifier<PlaybackState> {
 
   void _initializeListeners() {
     // Position stream: audio_waveforms fires every ~100 ms by default.
-    _playbackService.onPositionChanged.listen((position) {
+    _subs.add(_playbackService.onPositionChanged.listen((position) {
       state = state.copyWith(position: position);
-    });
+    }));
 
     // Player state changes (playing / paused / stopped / initialized).
-    _playbackService.onPlayerStateChanged.listen((playerState) {
+    _subs.add(_playbackService.onPlayerStateChanged.listen((playerState) {
       state = state.copyWith(playerState: playerState);
-    });
+    }));
 
     // Natural completion: snap position to end of track.
-    _playbackService.onCompletion.listen((_) {
+    _subs.add(_playbackService.onCompletion.listen((_) {
       state = state.copyWith(
         playerState: PlayerState.stopped,
         position: state.duration,
       );
-    });
+    }));
   }
 
   Future<void> load(String filePath) async {
     try {
       state = state.copyWith(isLoading: true);
       final duration = await _playbackService.load(filePath);
+      if (!mounted) return;
       state = state.copyWith(
         currentFilePath: filePath,
         duration: duration ?? Duration.zero,
@@ -65,7 +69,7 @@ class PlaybackNotifier extends StateNotifier<PlaybackState> {
       );
     } catch (e) {
       if (kDebugMode) print('Error loading audio: $e');
-      state = state.copyWith(isLoading: false);
+      if (mounted) state = state.copyWith(isLoading: false);
     }
   }
 
@@ -74,6 +78,7 @@ class PlaybackNotifier extends StateNotifier<PlaybackState> {
 
   Future<void> stop() async {
     await _playbackService.stop();
+    if (!mounted) return;
     state = state.copyWith(
       playerState: PlayerState.stopped,
       position: Duration.zero,
@@ -93,6 +98,7 @@ class PlaybackNotifier extends StateNotifier<PlaybackState> {
 
   Future<void> setPlaybackSpeed(double speed) async {
     await _playbackService.setPlaybackSpeed(speed);
+    if (!mounted) return;
     state = state.copyWith(playbackSpeed: speed);
   }
 
@@ -106,7 +112,10 @@ class PlaybackNotifier extends StateNotifier<PlaybackState> {
 
   @override
   void dispose() {
-    _playbackService.dispose();
+    // The service itself is disposed by playbackServiceProvider.
+    for (final s in _subs) {
+      s.cancel();
+    }
     super.dispose();
   }
 }

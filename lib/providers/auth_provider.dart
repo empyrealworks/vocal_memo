@@ -6,7 +6,7 @@ import 'package:vocal_memo/providers/recording_provider.dart';
 import 'package:vocal_memo/providers/settings_provider.dart';
 import '../services/auth_service.dart';
 import '../services/cloud_sync_service.dart';
-import '../services/firebase_storage_service.dart';
+import '../services/cloud_backup_service.dart';
 import '../services/rate_limit_service.dart';
 
 // ─── Core auth ─────────────────────────────────────────────────────────────────
@@ -24,10 +24,10 @@ final cloudSyncServiceProvider = Provider<CloudSyncService>((ref) {
   return CloudSyncService(authService);
 });
 
-final firebaseStorageServiceProvider = Provider<FirebaseStorageService>((ref) {
+final firebaseStorageServiceProvider = Provider<CloudBackupService>((ref) {
   final authService = ref.watch(authServiceProvider);
   final connService = ref.watch(connectivityServiceProvider);
-  return FirebaseStorageService(authService, connService);
+  return CloudBackupService(authService, connService);
 });
 
 final rateLimitServiceProvider = Provider<RateLimitService>((ref) {
@@ -40,11 +40,6 @@ final rateLimitServiceProvider = Provider<RateLimitService>((ref) {
 final userTierProvider = Provider<UserTier>((ref) {
   ref.watch(authStateProvider);
   return ref.watch(authServiceProvider).userTier;
-});
-
-final geminiModelProvider = Provider<String>((ref) {
-  ref.watch(authStateProvider);
-  return ref.watch(authServiceProvider).geminiModel;
 });
 
 final canTranscribeProvider = Provider<bool>((ref) {
@@ -63,55 +58,21 @@ final dailyUsageProvider = FutureProvider<Map<String, dynamic>>((ref) async {
   return rateLimitService.getTodayUsage();
 });
 
-// ─── Audio file restore on first login ────────────────────────────────────────
-//
-// NOTE ON ARCHITECTURE:
-//
-// Real-time metadata sync (title, transcript, pin, etc.) is now handled
-// entirely by the Firestore snapshots() stream inside [RecordingNotifier].
-// The provider below ([cloudRestoreProvider]) has a narrower job: it runs
-// once per login session to download any missing AUDIO FILES from Firebase
-// Storage and write the correct device-local filePath to Hive.
-//
-// Metadata does NOT need to be fetched here — the stream handles that.
-// If there is nothing to download (e.g. the user is on their original device
-// and files already exist locally), this provider completes almost instantly.
+// ─── Audio auto-download ──────────────────────────────────────────────────────
 
-final _restoreAttemptedProvider = StateProvider<bool>((ref) => false);
-
-/// Triggers a one-time audio file restore on first login.
-///
-/// Consume this in your root widget to activate it:
-///   `ref.watch(cloudRestoreProvider);`
+/// Downloads missing audio once per app session and account, if the
+/// "Auto-Download Audio" setting is on. Metadata comes from the Firestore
+/// stream in [RecordingNotifier]. Watched by the root widget.
 final cloudRestoreProvider = FutureProvider<void>((ref) async {
-  final authState = ref.watch(authStateProvider);
-  final user = authState.value;
+  final uid = ref.watch(authStateProvider.select((s) => s.value?.uid));
+  final enabled = ref.watch(settingsProvider.select((s) => s.autoDownloadAudio));
+  if (uid == null || !enabled) return;
 
-  if (user == null) {
-    // Reset so the restore runs again after re-login
-    ref.read(_restoreAttemptedProvider.notifier).state = false;
-    return;
-  }
-
-  final alreadyAttempted = ref.watch(_restoreAttemptedProvider);
-  if (alreadyAttempted) return;
-
-  // Mark before starting to avoid concurrent re-triggers
-  ref.read(_restoreAttemptedProvider.notifier).state = true;
-
-  final cloudSyncService = ref.read(cloudSyncServiceProvider);
-  final firebaseStorageService = ref.read(firebaseStorageServiceProvider);
-  final localStorageService = ref.read(storageServiceProvider);
-  final settings = ref.read(settingsProvider);
-
-  // This only downloads audio files — metadata comes via the stream
-  await cloudSyncService.restoreFromCloud(
-    storageService: firebaseStorageService,
-    localStorageService: localStorageService,
-    autoDownloadAudio: settings.autoDownloadAudio,
-  );
-
-  // Refresh local state so the newly-resolved filePaths are visible
-  // before the next Firestore stream event fires
-  ref.read(recordingProvider.notifier).refreshRecordings();
+  await ref.read(cloudSyncServiceProvider).restoreFromCloud(
+        storageService: ref.read(firebaseStorageServiceProvider),
+        localStorageService: ref.read(storageServiceProvider),
+        autoDownloadAudio: true,
+      );
+  // Show the newly resolved file paths.
+  await ref.read(recordingProvider.notifier).refreshRecordings();
 });
